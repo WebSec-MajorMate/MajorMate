@@ -6,8 +6,10 @@ import { SiteFrame } from "@/components/layout/SiteChrome";
 import { ApplyStudyForm } from "@/components/studies/ApplyStudyForm";
 import { ConfirmSubmitButton } from "@/components/studies/ConfirmSubmitButton";
 import { meetingTypeLabelForDisplay } from "@/components/studies/StudyCard";
+import { ScrapButton } from "@/components/community/ScrapButton";
 import { isAuthConfigured } from "@/lib/auth-config";
 import { getStudyApplicationStatus, getStudyById, getStudyMembers } from "@/lib/studies";
+import { hasScrap } from "@/lib/community";
 import { notFound } from "next/navigation";
 import { connection } from "next/server";
 
@@ -36,7 +38,10 @@ export default async function StudyDetailPage({ params, searchParams }: StudyDet
 
   const user = session?.user ?? null;
   const isOwner = user?.id === study.owner.id;
-  const applicationStatus = user && !isOwner ? await getStudyApplicationStatus(study.id, user.id) : null;
+  const [applicationStatus, isScrapped] = await Promise.all([
+    user && !isOwner ? getStudyApplicationStatus(study.id, user.id) : Promise.resolve(null),
+    user ? hasScrap(user.id, "STUDY", study.id) : Promise.resolve(false),
+  ]);
   const isMember = applicationStatus === "APPROVED";
   const isClosed = study.status === "CLOSED";
   const isFull = study.currentMembers >= study.maxMembers;
@@ -55,6 +60,7 @@ export default async function StudyDetailPage({ params, searchParams }: StudyDet
         {tab === "intro" ? <>
           <p className="study-detail-description">{study.description}</p>
           <div className="study-detail-grid"><div><small>모임 요일</small><b>{study.meetingDays.join(" · ")}</b></div><div><small>모임 시간</small><b>{study.meetingTime}</b></div><div><small>진행 방식</small><b>{meetingTypeLabelForDisplay(study.meetingType)}</b></div><div><small>참여 인원</small><b>{study.currentMembers} / {study.maxMembers}명</b></div></div>
+          <div className="study-scrap-row"><span>관심 있는 모집글을 스크랩해 두세요.</span><ScrapButton userId={user?.id ?? null} targetType="STUDY" targetId={study.id} isScrapped={isScrapped} returnTo={`/studies/${study.id}`} /></div>
         </> : members ? <div className="applications-card">
           {members.map((member) => <article className="application-review" key={member.userId}><div className="applicant-summary"><span className="avatar">{member.nickname.slice(0, 1)}</span><div><b>{member.nickname}</b><small>{member.major} · {member.grade}학년</small></div><span className={`status status--${member.isOwner ? "wait" : "good"}`}>{member.isOwner ? "그룹장" : "멤버"}</span></div></article>)}
         </div> : <div className="empty-state"><b>멤버 목록은 참여 멤버에게만 공개돼요</b><p>현재 {study.currentMembers}명이 함께하고 있어요. 참여가 승인되면 멤버를 확인할 수 있습니다.</p></div>}
@@ -66,7 +72,7 @@ export default async function StudyDetailPage({ params, searchParams }: StudyDet
             <Link className="button button--primary" href={`/studies/${study.id}/manage`}>신청·멤버 관리</Link>
             <Link className="button button--outline" href={`/studies/${study.id}/edit`}>모집글 수정</Link>
             {isClosed ? (isFull ? null : <form action={setStudyStatusAction.bind(null, study.id, "RECRUITING")}><button className="button button--ghost" type="submit">모집 재개</button></form>) : <form action={setStudyStatusAction.bind(null, study.id, "CLOSED")}><button className="button button--ghost" type="submit">모집 마감</button></form>}
-            <form action={deleteStudyAction.bind(null, study.id)}><ConfirmSubmitButton className="button button--ghost" confirmMessage="스터디를 삭제하면 신청 내역과 멤버 정보도 함께 삭제되며 되돌릴 수 없습니다. 삭제할까요?">스터디 삭제</ConfirmSubmitButton></form>
+            <form action={deleteStudyAction.bind(null, study.id)}><ConfirmSubmitButton className="button button--ghost" confirmMessage="스터디를 삭제하면 신청 내역, 멤버 정보와 스터디 일정도 모두 삭제되며 되돌릴 수 없습니다. 삭제할까요?">스터디 삭제</ConfirmSubmitButton></form>
           </div>
         </> : !user ? <><h2>참여하려면 로그인이 필요해요</h2><p>로그인 후 스터디 참여 신청을 보낼 수 있습니다.</p><Link className="button button--primary" href={`/login?callbackUrl=${encodeURIComponent(`/studies/${study.id}`)}`}>로그인하고 신청하기</Link></>
         : isMember ? <><h2>{applicationStatusLabel("APPROVED")}</h2><p>이 스터디의 멤버로 활동 중입니다. 멤버 탭에서 함께하는 사람들을 확인해 보세요.</p><form action={leaveStudyAction.bind(null, study.id)}><ConfirmSubmitButton className="button button--ghost" confirmMessage="정말 이 스터디에서 탈퇴할까요?">스터디 탈퇴</ConfirmSubmitButton></form></>

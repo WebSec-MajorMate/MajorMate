@@ -93,30 +93,43 @@ export async function reviewStudyApplicationAction(
   decision: "APPROVED" | "REJECTED",
 ) {
   if (!isValidObjectId(studyId) || !isValidObjectId(applicationId)) redirect("/studies");
+  if (decision !== "APPROVED" && decision !== "REJECTED") redirect("/studies");
   const userId = await requireUserId(`/studies/${studyId}/manage`);
 
   await connectToDatabase();
-  const application = await StudyApplication.findOne({ _id: applicationId, study: studyId, status: "PENDING" }).lean();
-  if (!application) return;
+  const unavailable = new Error("Study is closed or full");
+  let result: "updated" | "unchanged" | "unauthorized";
+  try {
+    result = await Study.db.transaction(async (session) => {
+      const owned = await Study.exists({ _id: studyId, owner: userId }).session(session);
+      if (!owned) return "unauthorized" as const;
 
-  const study = await Study.findOne({ _id: studyId, owner: userId }).select("currentMembers maxMembers status").lean();
-  if (!study) redirect("/studies");
+      const application = await StudyApplication.findOneAndUpdate(
+        { _id: applicationId, study: studyId, status: "PENDING" },
+        { $set: { status: decision } },
+        { session, returnDocument: "after" },
+      ).lean();
+      if (!application) return "unchanged" as const;
+      if (decision === "REJECTED") return "updated" as const;
 
-  if (decision === "APPROVED") {
-    const updatedStudy = await Study.findOneAndUpdate(
-      { _id: studyId, owner: userId, status: "RECRUITING", $expr: { $lt: ["$currentMembers", "$maxMembers"] } },
-      { $inc: { currentMembers: 1 } },
-      { new: true },
-    ).lean();
-
-    if (!updatedStudy) return;
-    await StudyApplication.updateOne({ _id: applicationId, status: "PENDING" }, { $set: { status: "APPROVED" } });
-    if (updatedStudy.currentMembers >= updatedStudy.maxMembers) {
-      await Study.updateOne({ _id: studyId }, { $set: { status: "CLOSED" } });
-    }
-  } else {
-    await StudyApplication.updateOne({ _id: applicationId, status: "PENDING" }, { $set: { status: "REJECTED" } });
+      const updatedStudy = await Study.findOneAndUpdate(
+        { _id: studyId, owner: userId, status: "RECRUITING", $expr: { $lt: ["$currentMembers", "$maxMembers"] } },
+        { $inc: { currentMembers: 1 } },
+        { session, returnDocument: "after" },
+      ).lean();
+      // 신청 상태와 인원은 함께 확정되거나 모두 되돌아가야 한다.
+      if (!updatedStudy) throw unavailable;
+      if (updatedStudy.currentMembers >= updatedStudy.maxMembers) {
+        await Study.updateOne({ _id: studyId, owner: userId }, { $set: { status: "CLOSED" } }, { session });
+      }
+      return "updated" as const;
+    });
+  } catch (error) {
+    if (error === unavailable) return;
+    throw error;
   }
+  if (result === "unauthorized") redirect("/studies");
+  if (result !== "updated") return;
 
   revalidatePath("/");
   revalidatePath("/studies");
@@ -189,10 +202,14 @@ export async function deleteStudyAction(studyId: string) {
   const userId = await requireUserId(`/studies/${studyId}`);
 
   await connectToDatabase();
-  const deleted = await Study.findOneAndDelete({ _id: studyId, owner: userId }).select("_id").lean();
+  const deleted = await Study.db.transaction(async (session) => {
+    const study = await Study.findOneAndDelete({ _id: studyId, owner: userId }, { session }).select("_id").lean();
+    if (!study) return false;
+    await StudyApplication.deleteMany({ study: studyId }, { session });
+    await StudySchedule.deleteMany({ study: studyId }, { session });
+    return true;
+  });
   if (!deleted) redirect(`/studies/${studyId}`);
-
-  await Promise.all([StudyApplication.deleteMany({ study: studyId }), StudySchedule.deleteMany({ study: studyId })]);
   revalidateStudy(studyId);
   redirect("/studies");
 }
@@ -219,16 +236,21 @@ export async function removeStudyMemberAction(studyId: string, applicationId: st
   const userId = await requireUserId(`/studies/${studyId}/manage`);
 
   await connectToDatabase();
-  const owned = await Study.exists({ _id: studyId, owner: userId });
-  if (!owned) redirect(`/studies/${studyId}`);
-
-  const removed = await StudyApplication.findOneAndUpdate(
-    { _id: applicationId, study: studyId, status: "APPROVED" },
-    { $set: { status: "REMOVED" } },
-  ).select("_id").lean();
-  if (!removed) return;
-
-  await Study.updateOne({ _id: studyId, owner: userId, currentMembers: { $gt: 1 } }, { $inc: { currentMembers: -1 } });
+  const result = await Study.db.transaction(async (session) => {
+    const owned = await Study.exists({ _id: studyId, owner: userId }).session(session);
+    if (!owned) return "unauthorized" as const;
+    const removed = await StudyApplication.findOneAndUpdate(
+      { _id: applicationId, study: studyId, status: "APPROVED" },
+      { $set: { status: "REMOVED" } },
+      { session },
+    ).select("_id").lean();
+    if (!removed) return "unchanged" as const;
+    const updated = await Study.updateOne({ _id: studyId, owner: userId, currentMembers: { $gt: 1 } }, { $inc: { currentMembers: -1 } }, { session });
+    if (!updated.modifiedCount) throw new Error("Unable to update study member count");
+    return "updated" as const;
+  });
+  if (result === "unauthorized") redirect(`/studies/${studyId}`);
+  if (result !== "updated") return;
   revalidateStudy(studyId);
 }
 
@@ -238,10 +260,14 @@ export async function leaveStudyAction(studyId: string) {
   const userId = await requireUserId(`/studies/${studyId}`);
 
   await connectToDatabase();
-  const left = await StudyApplication.findOneAndDelete({ study: studyId, applicant: userId, status: "APPROVED" }).select("_id").lean();
+  const left = await Study.db.transaction(async (session) => {
+    const application = await StudyApplication.findOneAndDelete({ study: studyId, applicant: userId, status: "APPROVED" }, { session }).select("_id").lean();
+    if (!application) return false;
+    const updated = await Study.updateOne({ _id: studyId, currentMembers: { $gt: 1 } }, { $inc: { currentMembers: -1 } }, { session });
+    if (!updated.modifiedCount) throw new Error("Unable to update study member count");
+    return true;
+  });
   if (!left) return;
-
-  await Study.updateOne({ _id: studyId, currentMembers: { $gt: 1 } }, { $inc: { currentMembers: -1 } });
   revalidateStudy(studyId);
 }
 
