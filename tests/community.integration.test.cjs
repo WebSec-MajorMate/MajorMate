@@ -3,13 +3,11 @@ const { test } = require("node:test");
 const assert = require("node:assert/strict");
 const mongoose = require("mongoose");
 const loader = require("./community-loader.cjs");
-const { loadEnvConfig } = require("@next/env");
-loadEnvConfig(process.cwd());
-test("isolated MongoDB: A/B ownership, replies, anonymous DTOs, reactions, acceptance, reports, moderation and activity", { skip: process.env.COMMUNITY_DB_TEST !== "1", timeout: 120000 }, async () => {
+const { MongoMemoryReplSet } = require("mongodb-memory-server");
+test("isolated MongoDB: A/B ownership, replies, anonymous DTOs, reactions, acceptance, reports, moderation and activity", { timeout: 180000 }, async () => {
+ const mongo = await MongoMemoryReplSet.create({ binary: { version: "7.0.24", downloadDir: require("node:path").join(__dirname, "../node_modules/.cache/mongodb-binaries") }, replSet: { count: 1, ip: "127.0.0.1", storageEngine: "wiredTiger" } });
  const dbName = "majormate_community_test_" + Date.now();
  assert.match(dbName, /^majormate_community_test_\d+$/);
- if (!process.env.MONGODB_URI) throw new Error("MONGODB_URI is required");
- if (process.env.MONGODB_DNS_SERVERS) require("node:dns").setServers(process.env.MONGODB_DNS_SERVERS.split(","));
  let actor = null;
  const load = loader({
   "@/auth": { auth: async () => actor ? { user: { id: actor } } : null },
@@ -18,7 +16,7 @@ test("isolated MongoDB: A/B ownership, replies, anonymous DTOs, reactions, accep
   "next/navigation": { redirect: url => { throw new Error("REDIRECT:" + url); } },
  });
  try {
-  await mongoose.connect(process.env.MONGODB_URI, { dbName, serverSelectionTimeoutMS: 10000 });
+  await mongoose.connect(mongo.getUri(), { dbName, serverSelectionTimeoutMS: 10000 });
   const User = load("src/models/User.ts").default;
   const Post = load("src/models/Post.ts").default;
   const Comment = load("src/models/Comment.ts").default;
@@ -131,7 +129,7 @@ test("isolated MongoDB: A/B ownership, replies, anonymous DTOs, reactions, accep
   await support.CommunityThrottle.updateOne({key},{ $set:{count:100,expiresAt:new Date(Date.now()+120000)} },{upsert:true});
   assert.match((await command({op:"favorite",category:"INFO",enabled:true})).message,/요청이 너무/);
  } finally {
-  if (mongoose.connection.readyState === 1 && mongoose.connection.name === dbName && /^majormate_community_test_\d+$/.test(dbName)) await mongoose.connection.dropDatabase();
   await mongoose.disconnect();
+  await mongo.stop();
  }
 });

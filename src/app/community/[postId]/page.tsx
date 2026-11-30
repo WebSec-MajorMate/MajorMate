@@ -1,3 +1,4 @@
+import { CommentAnchor } from "@/components/community/CommentAnchor";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { connection } from "next/server";
@@ -10,7 +11,7 @@ import { CommandForm, ConfirmDelete, CopyPostLink, ReportForm } from "@/componen
 import { SiteFrame } from "@/components/layout/SiteChrome";
 import { createCommentAction, deleteCommentAction, deletePostAction, updateCommentAction } from "@/app/actions/community";
 import { isAuthConfigured } from "@/lib/auth-config";
-import { getPostById, getPostComments, hasScrap } from "@/lib/community";
+import { getPostById, getPostCommentPage, hasScrap } from "@/lib/community";
 import type { CommentSummary } from "@/lib/community";
 import { safeCommunityReturn } from "@/lib/community-validation";
 import { POST_CATEGORY_LABELS } from "@/lib/community-types";
@@ -23,7 +24,10 @@ export default async function CommunityPostPage({ params, searchParams }: Props)
  const post = await getPostById(postId); if (!post) notFound();
  const user = session?.user ?? null; const back = safeCommunityReturn(query.from);
  const newest = query.comments === "newest";
- const [comments, isScrapped] = await Promise.all([getPostComments(post.id, newest), user ? hasScrap(user.id, "POST", post.id) : false]);
+ const requestedPage = Math.max(1, Number(query.commentPage) || 1);
+ const [commentPage, isScrapped] = await Promise.all([getPostCommentPage(post.id, newest, { page: requestedPage, target: typeof query.comment === "string" ? query.comment : undefined }), user ? hasScrap(user.id, "POST", post.id) : false]);
+ const { comments, page, pageCount } = commentPage;
+ const pageHref = (value: number) => `/community/${post.id}?comments=${newest ? "newest" : "oldest"}&commentPage=${value}&from=${encodeURIComponent(back)}#comments`;
  const date = (value: Date) => value.toLocaleString("ko-KR", { timeZone: "Asia/Seoul", dateStyle: "medium", timeStyle: "short" });
  const renderComment = (comment: CommentSummary) => <article className={`comment-card ${comment.parentId ? "community-reply" : ""} ${post.acceptedCommentId === comment.id ? "community-accepted" : ""}`} id={`comment-${comment.id}`} key={comment.id}>
   <div className="comment-card-head"><div><b>{comment.authorNickname}</b>{post.acceptedCommentId === comment.id ? <span className="community-status solved">✓ 채택된 답변</span> : null}<time dateTime={comment.createdAt.toISOString()}>{date(comment.createdAt)}</time></div>
@@ -52,12 +56,17 @@ export default async function CommunityPostPage({ params, searchParams }: Props)
     {post.isMine ? <div className="community-author-actions"><Link className="button button--ghost" href={`/community/${post.id}/edit`}>수정</Link><ConfirmDelete action={deletePostAction.bind(null, post.id)} /></div> : user ? <ReportForm postId={post.id} /> : null}
    </div>
   </article>
+  <CommentAnchor />
   <section className="community-comments" id="comments"><div className="section-heading section-heading--compact"><h2>댓글 {post.commentCount}</h2><nav aria-label="댓글 정렬"><Link href={`/community/${post.id}?from=${encodeURIComponent(back)}#comments`}>등록순</Link> · <Link href={`/community/${post.id}?comments=newest&from=${encodeURIComponent(back)}#comments`}>최신순</Link></nav></div>
    {post.category === "QUESTION" ? <p className="form-notice">채택은 질문 작성자의 선택이며 답변의 정확성을 보증하지 않습니다.</p> : null}
    {user ? <CommentForm action={createCommentAction.bind(null, post.id)} /> : <div className="comment-login-prompt"><p>댓글을 작성하려면 로그인이 필요해요.</p><Link className="button button--primary" href={`/login?callbackUrl=${encodeURIComponent(`/community/${post.id}#comments`)}`}>로그인</Link></div>}
    <div className="comment-list">{top.map(comment => <div key={comment.id}>{renderComment(comment)}{comments.filter(reply => reply.parentId === comment.id).map(renderComment)}</div>)}
     {!comments.length ? <div className="empty-state"><b>아직 댓글이 없어요</b><p>첫 댓글로 대화를 시작해 보세요.</p></div> : null}
-   </div><p className="form-notice">댓글은 최대 500개까지 표시합니다.</p>
+   </div><nav aria-label="댓글 페이지">
+    {page > 1 ? <Link href={pageHref(page - 1)}>이전</Link> : null}
+    <span> {page} / {pageCount} </span>
+    {page < pageCount ? <Link href={pageHref(page + 1)}>다음</Link> : null}
+   </nav>
   </section>
  </main></SiteFrame>;
 }

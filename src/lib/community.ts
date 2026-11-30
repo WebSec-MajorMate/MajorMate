@@ -113,14 +113,46 @@ export async function getPostById(id: string, countView = true): Promise<PostDet
  const rows = await Post.aggregate([{ $match: { _id: new Types.ObjectId(id), ...activeContent } }, ...metrics(null, viewer), { $limit: 1 }]);
  return rows[0] ? { ...summary(rows[0], viewer), content: String(rows[0].content) } : null;
 }
-export async function getPostComments(postId: string, newest = false): Promise<CommentSummary[]> {
- if (!isValidObjectId(postId)) return [];
+export async function getPostComments(postId: string, newest = false, options: { page?: number; target?: string } = {}): Promise<CommentSummary[]> {
+ return (await getPostCommentPage(postId, newest, options)).comments;
+}
+export async function getPostCommentPage(postId: string, newest = false, options: { page?: number; target?: string } = {}) {
+ const empty = { comments: [] as CommentSummary[], page: 1, pageCount: 1, total: 0 };
+ if (!isValidObjectId(postId)) return empty;
  await connectToDatabase();
  const viewer = (await auth())?.user?.id;
- const post = await Post.findOne({ _id: postId, ...activeContent }).select("author").lean();
- if (!post) return [];
- const comments = await Comment.find({ post: postId }).sort({ createdAt: 1, _id: 1 }).limit(500).lean();
- const identities = new Map<string, number>();
+ const post = await Post.findOne({ _id: postId, ...activeContent }).select("author acceptedCommentId").lean();
+ if (!post) return empty;
+ const size = 50;
+ const total = await Comment.countDocuments({ post: postId });
+ let page = Math.min(Math.max(1, Number.isSafeInteger(options.page) ? options.page! : 1), Math.max(1, Math.ceil(total / size)));
+ const direction = newest ? -1 : 1;
+ if (options.target && isValidObjectId(options.target)) {
+  const target = await Comment.findOne({ _id: options.target, post: postId }).select("createdAt").lean();
+  if (target) {
+   const comparison = newest ? "$gt" : "$lt";
+   const before = await Comment.countDocuments({ post: postId, $or: [
+    { createdAt: { [comparison]: target.createdAt } },
+    { createdAt: target.createdAt, _id: { [comparison]: target._id } },
+   ] });
+   page = Math.floor(before / size) + 1;
+  }
+ }
+ const comments = await Comment.find({ post: postId }).sort({ createdAt: direction, _id: direction }).skip((page - 1) * size).limit(size).lean();
+ // Context rows do not consume page slots: every comment remains reachable in both orders.
+ const contextIds = comments.flatMap(c => c.parentId ? [c.parentId] : []);
+ if (post.acceptedCommentId) contextIds.push(post.acceptedCommentId);
+ const context = await Comment.find({ post: postId, _id: { $in: contextIds, $nin: comments.map(c => c._id) } }).sort({ createdAt: direction, _id: direction }).lean();
+ comments.push(...context);
+ // Number accounts by their first anonymous contribution across the entire post,
+ // including tombstones, so moderation and page boundaries cannot renumber them.
+ const anonymous = await Comment.aggregate([
+  { $match: { post: new Types.ObjectId(postId), isAnonymous: true, author: { $ne: post.author } } },
+  { $sort: { createdAt: 1, _id: 1 } },
+  { $group: { _id: "$author", firstAt: { $first: "$createdAt" }, firstId: { $first: "$_id" } } },
+  { $sort: { firstAt: 1, firstId: 1 } },
+ ]);
+ const identities = new Map(anonymous.map((row, index) => [String(row._id), index + 1]));
  const reactions = await Reaction.aggregate([
   { $match: { targetType: "COMMENT", targetId: { $in: comments.map(c => c._id) } } },
   { $group: { _id: "$targetId", count: { $sum: 1 }, mine: { $max: { $cond: [{ $eq: ["$user", viewer ? new Types.ObjectId(viewer) : null] }, 1, 0] } } } },
@@ -128,7 +160,6 @@ export async function getPostComments(postId: string, newest = false): Promise<C
  const reactionMap = new Map(reactions.map(r => [String(r._id), { count: Number(r.count), mine: !!r.mine }]));
  const rows = comments.map(comment => {
   const author = String(comment.author); const id = String(comment._id);
-  if (comment.isAnonymous && author !== String(post.author) && !identities.has(author)) identities.set(author, identities.size + 1);
   const deleted = comment.status === "DELETED" || comment.status === "HIDDEN";
   return {
    id, isMine: author === viewer, authorNickname: deleted ? "" : comment.isAnonymous ? author === String(post.author) ? "익명(글쓴이)" : `익명 ${identities.get(author)}` : comment.authorNickname,
@@ -139,7 +170,7 @@ export async function getPostComments(postId: string, newest = false): Promise<C
    canAccept: !deleted && author !== viewer && !comment.parentId,
   };
  });
- return newest ? rows.reverse() : rows;
+ return { comments: rows, page, pageCount: Math.max(1, Math.ceil(total / size)), total };
 }
 export async function getCommunitySidebar(week = false) {
  const popular = await getCommunityPosts({ filters: communityFilterSchema.parse({ sort: "popular", period: week ? "week" : "day" }), pageSize: 5, pinFirst: false });
@@ -160,7 +191,7 @@ export async function getCommunityPersonal() {
   { $lookup: { from: Comment.collection.name, localField: "comment", foreignField: "_id", as: "c" } },
   { $match: { "c.0": { $exists: true }, "c.0.status": { $nin: ["HIDDEN", "DELETED"] } } }, { $limit: 30 },
  ]);
- return { isAdmin: currentUser?.role === "ADMIN", favorites: favorites.map(f => String(f.category)), notifications: notifications.map(n => ({ id: String(n._id), type: String(n.type), href: `/community/${n.post}#comment-${n.comment}`, isRead: !!n.isRead })) };
+ return { isAdmin: currentUser?.role === "ADMIN", favorites: favorites.map(f => String(f.category)), notifications: notifications.map(n => ({ id: String(n._id), type: String(n.type), href: `/community/${n.post}?comment=${n.comment}#comment-${n.comment}`, isRead: !!n.isRead })) };
 }
 export async function getScrappedTargetIds(userId: string, targetType: ScrapTargetType, targetIds: string[]) {
   if (!isValidObjectId(userId) || targetIds.length === 0) return new Set<string>();

@@ -15,6 +15,7 @@ const CommentSchema = new Schema(
 
 CommentSchema.index({ post: 1, createdAt: 1 });
 CommentSchema.index({ post: 1, parentId: 1, createdAt: 1 });
+CommentSchema.index({ post: 1, createdAt: 1, _id: 1 });
 
 export type CommentRecord = InferSchemaType<typeof CommentSchema>;
 
