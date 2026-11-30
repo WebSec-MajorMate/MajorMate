@@ -7,8 +7,14 @@
     "build": "next build",
     "start": "next start",
     "lint": "eslint",
+    "typecheck": "tsc --noEmit",
+    "test": "node --test --test-isolation=none tests/community.test.cjs tests/messages.test.cjs tests/chat.test.cjs tests/community.anchor.test.cjs",
+    "test:community:db": "node --test --test-isolation=none tests/community.integration.test.cjs",
+    "seed:community:demo": "node scripts/seed-community-demo.cjs",
+    "test:community:http": "node --test --test-isolation=none tests/community.http.test.cjs",
     "test:messages": "node --test tests/messages.test.cjs tests/chat.test.cjs",
-    "test:messages:integration": "node tests/chat-local.cjs"
+    "test:messages:integration": "node tests/chat-local.cjs",
+    "test:community:pagination": "node --test --test-isolation=none tests/community.pagination.test.cjs"
   },
   "dependencies": {
     "bcryptjs": "^3.0.3",
