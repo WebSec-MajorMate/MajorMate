@@ -2,6 +2,7 @@ import "server-only";
 import { auth } from "@/auth";
 import { isAuthConfigured } from "@/lib/auth-config";
 import { ChatError } from "@/lib/chat";
+import { ChatLimitError } from "@/lib/chat-limits";
 
 export async function chatUser() {
   const session = isAuthConfigured() ? await auth() : null;
@@ -48,8 +49,9 @@ export async function chatBody(request: Request) {
 }
 
 export function chatFailure(error: unknown) {
-  return Response.json({ error: error instanceof ChatError ? error.message : "대화를 불러오지 못했습니다. 잠시 후 다시 시도해 주세요." }, {
-    status: error instanceof ChatError ? error.status : 503,
-    headers: { "Cache-Control": "private, no-store" },
+  const known = error instanceof ChatError || error instanceof ChatLimitError;
+  return Response.json({ error: known ? error.message : "대화를 불러오지 못했습니다. 잠시 후 다시 시도해 주세요." }, {
+    status: known ? error.status : 503,
+    headers: { "Cache-Control": "private, no-store", ...(error instanceof ChatLimitError ? { "Retry-After": String(error.retryAfter) } : {}) },
   });
 }

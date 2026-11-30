@@ -112,6 +112,7 @@ async function main() {
     assert.ok(html.includes("대화 목록") && html.includes(users[1].nickname));
     console.log("PASS: authentication, IDOR, CSRF, concurrent idempotency, SSE delivery, unread counts, monotonic receipts, history and >100-message recovery.");
     await require("./chat-regressions.cjs")(db, users, request);
+    await require("./chat-limits.integration.cjs")(db, users, request, room);
     if (process.argv.includes("--keep")) {
       fs.writeFileSync(fixturePath, JSON.stringify({ roomId: room, password, users: users.map((user) => ({ id: String(user._id), email: user.email, nickname: user.nickname })) }));
       keep = true;
@@ -123,6 +124,7 @@ async function main() {
       await db.collection("messages").deleteMany({ sender: { $in: ids } });
       await db.collection("messagerooms").deleteMany({ participants: { $in: ids } });
       await db.collection("users").deleteMany({ _id: { $in: ids } });
+      await db.collection("chatguards").deleteMany({ _id: { $in: ids.map(String) } });
     }
     await mongoose.disconnect();
   }

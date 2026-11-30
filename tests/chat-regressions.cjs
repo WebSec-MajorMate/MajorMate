@@ -39,7 +39,7 @@ function legacyActions(userId) {
 }
 
 module.exports = async function regressions(db, users, request) {
-  const { observedReadBoundary, mergeChatMessages } = clientFunctions();
+  const { observedReadBoundary, mergeChatMessages, canApplyRoomRefresh } = clientFunctions();
   async function room() {
     const _id = new mongoose.Types.ObjectId();
     await db.collection("messagerooms").insertOne({ _id, participants: users.slice(0, 2).map((user) => user._id), lastMessage: "", lastMessageAt: new Date(), createdAt: new Date(), updatedAt: new Date() });
@@ -143,5 +143,25 @@ module.exports = async function regressions(db, users, request) {
   form.set("content", "legacy Server Action");
   assert.equal((await legacyActions(String(users[0]._id)).sendMessageAction(String(r4), {}, form)).success, true);
   assert.equal((await send(1, r4, "new HTTP API")).sequence, 2);
+  const r5 = await room();
+  const received = await send(1, r5, "read request target");
+  // Hold the response on the client while another message and list arrive.
+  const delayedReceipt = await request(0, "/api/messages/read", { roomId: String(r5), through: received.sequence });
+  assert.equal(delayedReceipt.status, 200);
+  await send(1, r5, "arrived during delayed read response");
+  let visible = (await json(request(0, "/api/messages"))).find((entry) => entry.id === String(r5)).unreadCount;
+  assert.equal(visible, 1);
+  await delayedReceipt.json();
+  const refreshed = await json(request(0, "/api/messages"));
+  visible = refreshed.find((entry) => entry.id === String(r5)).unreadCount;
+  assert.equal(visible, 1, "read completion must query current count instead of assigning zero");
+  const queryRevision = 1;
+  const staleList = await json(request(0, "/api/messages"));
+  await send(1, r5, "arrived during delayed list response");
+  visible = (await json(request(0, "/api/messages"))).find((entry) => entry.id === String(r5)).unreadCount;
+  const currentRevision = 2;
+  if (canApplyRoomRefresh(queryRevision, currentRevision)) visible = staleList.find((entry) => entry.id === String(r5)).unreadCount;
+  assert.equal(visible, 2, "an older list query cannot replace a newer SSE count");
   console.log("PASS: P1 delayed SSE/send acknowledgement/DOM boundary; P2 cross-process delayed commit, reversed ObjectIds, rollback, >50-window recovery and concurrent legacy migration.");
 };
+module.exports.legacyActions = legacyActions;

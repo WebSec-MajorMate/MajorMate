@@ -9,6 +9,7 @@ import Message from "@/models/Message";
 import User from "@/models/User";
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
+import { ChatLimitError, limitChatRequest } from "@/lib/chat-limits";
 
 export async function startConversationAction(_state: MessageActionState, formData: FormData): Promise<MessageActionState> {
   const session = await auth();
@@ -17,6 +18,7 @@ export async function startConversationAction(_state: MessageActionState, formDa
   if (!parsed.success) return { error: parsed.error.issues[0].message };
   let roomId: string;
   try {
+    await limitChatRequest(session.user.id, "start");
     await connectToDatabase();
     const other = await User.findOne({ nickname: parsed.data.nickname }).select("_id").lean();
     if (!other) return { error: "해당 닉네임의 사용자를 찾을 수 없습니다." };
@@ -44,7 +46,8 @@ export async function startConversationAction(_state: MessageActionState, formDa
         roomId = String(room._id);
       }
     }
-  } catch {
+  } catch (error) {
+    if (error instanceof ChatLimitError) return { error: error.message };
     return { error: "대화방을 열지 못했습니다. 잠시 후 다시 시도해 주세요." };
   }
   revalidatePath("/messages");
@@ -57,6 +60,7 @@ export async function sendMessageAction(roomId: string, _state: MessageActionSta
   const parsed = sendMessageSchema.safeParse({ roomId, content: formData.get("content") });
   if (!parsed.success) return { error: "올바른 대화방과 1~2000자의 쪽지 내용을 입력해 주세요." };
   try {
+    await limitChatRequest(session.user.id, "send");
     await connectToDatabase();
     const room = await MessageRoom.findOne({ _id: parsed.data.roomId, participants: session.user.id }).lean();
     if (!room || room.participants.length !== 2) return { error: "대화방을 찾을 수 없습니다." };
@@ -67,7 +71,8 @@ export async function sendMessageAction(roomId: string, _state: MessageActionSta
     await Message.db.transaction(async (transaction) => {
       await appendOrderedMessage(session.user.id, parsed.data.roomId, receiver, parsed.data.content, undefined, transaction);
     });
-  } catch {
+  } catch (error) {
+    if (error instanceof ChatLimitError) return { error: error.message };
     return { error: "쪽지를 보내지 못했습니다. 잠시 후 다시 시도해 주세요." };
   }
   revalidatePath("/messages");

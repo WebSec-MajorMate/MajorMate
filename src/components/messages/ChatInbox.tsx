@@ -3,10 +3,11 @@
 import Link from "next/link";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { FormEvent, KeyboardEvent } from "react";
-import type { ChatConversation, ChatFrame, ChatMessage } from "@/lib/chat-types";
-import { isNearChatBottom, mergeChatMessages, observedReadBoundary } from "@/lib/chat-client";
+import type { ChatConversation, ChatFrame, ChatMessage, ChatRoom } from "@/lib/chat-types";
+import { isNearChatBottom, mergeChatMessages, observedReadBoundary, canApplyRoomRefresh } from "@/lib/chat-client";
 import { StartConversationForm } from "./MessageForms";
 import styles from "@/app/messages/messages.module.css";
+import { startChatStream } from "@/lib/chat-stream-client";
 
 type PendingMessage = ChatMessage & { status: "sending" | "failed"; error?: string };
 const time = (date: string) => new Date(date).toLocaleTimeString("ko-KR", { timeZone: "Asia/Seoul", hour: "2-digit", minute: "2-digit" });
@@ -42,6 +43,7 @@ export function ChatInbox({ roomId, initial, failed, nickname, userId }: {
   const syncedCursor = useRef(initial.conversation?.messages.at(-1)?.sequence ?? 0);
   const renderedMessages = useRef<ChatMessage[]>([]);
   const readThrough = useRef(0);
+  const roomsRevision = useRef(0);
   const sending = useRef(new Set<string>());
   const olderInFlight = useRef(false);
   const prepend = useRef<{ height: number; top: number } | null>(null);
@@ -88,21 +90,28 @@ export function ChatInbox({ roomId, initial, failed, nickname, userId }: {
     try {
       await jsonRequest("/api/messages/read", { method: "POST", headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ roomId, through }), signal: abortRequests.current?.signal });
-      if (active.current) setRooms((previous) => previous.map((room) => room.id === roomId ? { ...room, unreadCount: 0 } : room));
+      // A read acknowledgement is not a current unread count. Fetch a fresh list
+      // and discard it if any newer list/send result was accepted while waiting.
+      const revision = roomsRevision.current;
+      const refreshed = await jsonRequest<ChatRoom[]>("/api/messages", { signal: abortRequests.current?.signal });
+      if (active.current && canApplyRoomRefresh(revision, roomsRevision.current)) {
+        roomsRevision.current++;
+        setRooms(refreshed);
+      }
     } catch { if (readThrough.current === through) readThrough.current = 0; }
   }, [roomId]);
 
   useEffect(() => {
-    let source: EventSource | null = null;
+    let source: ReturnType<typeof startChatStream> | null = null;
     let disposed = false;
     let queue = Promise.resolve();
     const controller = new AbortController();
     const connect = () => {
-      source?.close();
+      source?.stop();
       if (disposed || document.visibilityState !== "visible" || !navigator.onLine) return;
-      source = new EventSource(`/api/messages/stream${roomId ? `?roomId=${roomId}` : ""}`);
-      source.addEventListener("snapshot", (event: MessageEvent) => {
-        const frame: ChatFrame = JSON.parse(event.data);
+      source = startChatStream(`/api/messages/stream${roomId ? `?roomId=${roomId}` : ""}`, {
+        onSnapshot: (data) => {
+        const frame: ChatFrame = JSON.parse(data);
         queue = queue.then(async () => {
           if (disposed) return;
           let incoming = frame.conversation;
@@ -121,6 +130,7 @@ export function ChatInbox({ roomId, initial, failed, nickname, userId }: {
             incoming = { ...incoming, messages: mergeChatMessages(recovered, incoming.messages) };
           }
           if (disposed) return;
+          roomsRevision.current++;
           setRooms(frame.rooms);
           if (incoming) {
             syncedCursor.current = Math.max(syncedCursor.current, incoming.messages.at(-1)?.sequence ?? 0);
@@ -137,25 +147,25 @@ export function ChatInbox({ roomId, initial, failed, nickname, userId }: {
           setConnection("live");
           // Receipts run after React commits this snapshot to the DOM below.
         }).catch(() => { if (!disposed) { setConnection("offline"); setError("연결을 복구하고 있어요. 메시지는 다시 연결되면 동기화됩니다."); } });
-      });
-      source.addEventListener("unavailable", (event: MessageEvent) => {
-        const { status } = JSON.parse(event.data);
+      },
+      onUnavailable: (status) => {
         setConnection("offline");
         setError(status === 404 ? "이 대화방에 접근할 수 없습니다." : "대화 연결을 복구하고 있어요.");
-        if (status === 404 || status === 401) source?.close();
+        if (status === 404 || status === 401) source?.stop();
+      },
+      onError: (message) => { if (!disposed) { setConnection("offline"); setError(message); } },
       });
-      source.onerror = () => { if (!disposed) setConnection("offline"); };
     };
     const visibility = () => {
       if (document.visibilityState === "visible" && navigator.onLine) { connect(); void markRead(); }
-      else { source?.close(); setConnection("offline"); }
+      else { source?.stop(); setConnection("offline"); }
     };
     connect();
     document.addEventListener("visibilitychange", visibility);
     window.addEventListener("online", visibility);
     window.addEventListener("offline", visibility);
     return () => {
-      disposed = true; source?.close(); controller.abort();
+      disposed = true; source?.stop(); controller.abort();
       document.removeEventListener("visibilitychange", visibility);
       window.removeEventListener("online", visibility);
       window.removeEventListener("offline", visibility);
@@ -203,6 +213,7 @@ export function ChatInbox({ roomId, initial, failed, nickname, userId }: {
         setConversation(next);
       }
       setPending((items) => items.filter((item) => item.id !== message.id));
+      roomsRevision.current++;
       setRooms((items) => items.map((room) => room.id === roomId ? { ...room, lastMessage: confirmed.content, lastMessageAt: confirmed.createdAt } : room)
         .sort((a, b) => b.lastMessageAt.localeCompare(a.lastMessageAt)));
     } catch (cause) {

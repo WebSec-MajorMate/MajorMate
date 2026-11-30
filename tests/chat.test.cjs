@@ -6,11 +6,11 @@ const path = require("node:path");
 const vm = require("node:vm");
 const ts = require("typescript");
 
-function load(file, mocks = {}) {
+function load(file, mocks = {}, globals = {}) {
   const filename = path.resolve(__dirname, "..", file);
   const code = ts.transpileModule(fs.readFileSync(filename, "utf8"), { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022, esModuleInterop: true } }).outputText;
   const testModule = { exports: {} };
-  vm.runInNewContext(code, { module: testModule, exports: testModule.exports, Map, Date, URL, TextDecoder, Response,
+  vm.runInNewContext(code, { module: testModule, exports: testModule.exports, Map, Date, URL, TextDecoder, Response, AbortController, setTimeout, clearTimeout, ...globals,
     require: (name) => Object.hasOwn(mocks, name) ? mocks[name] : require(name) }, { filename });
   return testModule.exports;
 }
@@ -42,7 +42,8 @@ function harness({ member = true, existing = null, duplicate = false } = {}) {
     updateOne: async (filter, update, options) => { calls.writes.push({ type: "room", filter, update, options }); },
   };
   const chat = load("src/lib/chat.ts", {
-    "server-only": {}, "@/lib/mongodb": { connectToDatabase: async () => { calls.connects++; } },
+    "server-only": {},
+    "@/lib/chat-limits": { limitChatRequest: async () => {}, ChatLimitError: class extends Error {} }, "@/lib/mongodb": { connectToDatabase: async () => { calls.connects++; } },
     "@/lib/chat-order": { prepareMessageOrder: async () => {}, appendOrderedMessage: async (sender, room, receiver, content, clientMessageId, session) => { const [message] = await Message.create([{ sender, room, receiver, content, clientMessageId }]); await Room.updateOne({ _id: room }, {}, { session }); return message; } },
     "@/lib/message-validation": validation, "@/models/Message": Message, "@/models/MessageRoom": Room,
     "@/models/User": { exists: async () => true, findById: () => query({ nickname: "상대" }) },
@@ -121,9 +122,64 @@ test("send acknowledgement cannot mark an unseen incoming message read before re
   assert.equal(observedReadBoundary(rendered, 3, 3), 2);
 });
 
+test("a delayed read acknowledgement refresh cannot overwrite a newer unread snapshot", async () => {
+  const { canApplyRoomRefresh } = load("src/lib/chat-client.ts");
+  let unreadCount = 1;
+  let revision = 1;
+  let finishRead;
+  const acknowledgement = new Promise((resolve) => { finishRead = resolve; });
+  // The actual client waits for this acknowledgement before querying the list.
+  const refresh = acknowledgement.then(async () => {
+    const expected = revision;
+    let finishQuery;
+    const query = new Promise((resolve) => { finishQuery = resolve; });
+    // A newer SSE frame is accepted while the list query is in flight.
+    revision++; unreadCount = 2;
+    finishQuery(0);
+    const staleCount = await query;
+    if (canApplyRoomRefresh(expected, revision)) unreadCount = staleCount;
+  });
+  revision++; unreadCount = 1; // new message arrives before the read completes
+  finishRead();
+  await refresh;
+  assert.equal(unreadCount, 2);
+  assert.equal(canApplyRoomRefresh(revision, revision), true);
+});
+
+test("SSE client displays 429, respects Retry-After and parses split snapshot frames", async () => {
+  let calls = 0;
+  let errors = 0;
+  let connection;
+  const started = Date.now();
+  let finish;
+  const received = new Promise((resolve) => { finish = resolve; });
+  const { startChatStream } = load("src/lib/chat-stream-client.ts", {}, {
+    fetch: async () => {
+      calls++;
+      if (calls === 1) return Response.json({ error: "동시 연결 제한" }, { status: 429, headers: { "Retry-After": "1" } });
+      assert.ok(Date.now() - started >= 950, "must wait for Retry-After");
+      const encoder = new TextEncoder();
+      return new Response(new ReadableStream({ start(controller) {
+        controller.enqueue(encoder.encode(': heartbeat\n\nevent: snap'));
+        controller.enqueue(encoder.encode('shot\ndata: {"rooms":[]}\n\n'));
+        controller.close();
+      } }));
+    },
+  });
+  connection = startChatStream("/api/messages/stream", {
+    onSnapshot: (data) => { assert.equal(JSON.parse(data).rooms.length, 0); connection.stop(); finish(); },
+    onUnavailable: () => assert.fail("unexpected unavailable"),
+    onError: (message) => { assert.equal(message, "동시 연결 제한"); errors++; },
+  });
+  const timer = setTimeout(() => { connection.stop(); finish(); }, 3000);
+  try { await received; assert.equal(calls, 2); assert.equal(errors, 1); }
+  finally { clearTimeout(timer); connection.stop(); }
+});
+
 test("HTTP entry point rejects CSRF, malformed JSON and oversized bodies", async () => {
   const { ChatError } = harness().chat;
-  const { chatBody } = load("src/lib/chat-http.ts", { "server-only": {}, "@/auth": {}, "@/lib/auth-config": {}, "@/lib/chat": { ChatError } });
+  const { chatBody } = load("src/lib/chat-http.ts", { "server-only": {},
+    "@/lib/chat-limits": { limitChatRequest: async () => {}, ChatLimitError: class extends Error {} }, "@/auth": {}, "@/lib/auth-config": {}, "@/lib/chat": { ChatError } });
   const req = (body, origin = "http://localhost:3000") => new Request("http://localhost:3000/api/messages", { method: "POST", headers: { Origin: origin, "Content-Type": "application/json" }, body });
   await assert.rejects(chatBody(req("{}", "https://elsewhere.test")), { status: 403 });
   await assert.rejects(chatBody(req("{")), { status: 400 });
@@ -133,7 +189,8 @@ test("HTTP entry point rejects CSRF, malformed JSON and oversized bodies", async
 
 test("Origin validation uses the browser-facing host when Next binds to 0.0.0.0", async () => {
   const { ChatError } = harness().chat;
-  const { chatBody } = load("src/lib/chat-http.ts", { "server-only": {}, "@/auth": {}, "@/lib/auth-config": {}, "@/lib/chat": { ChatError } });
+  const { chatBody } = load("src/lib/chat-http.ts", { "server-only": {},
+    "@/lib/chat-limits": { limitChatRequest: async () => {}, ChatLimitError: class extends Error {} }, "@/auth": {}, "@/lib/auth-config": {}, "@/lib/chat": { ChatError } });
   const req = (headers) => new Request("http://0.0.0.0:3000/api/messages", {
     method: "POST", headers: { "Content-Type": "application/json", ...headers }, body: '{"content":"hello"}',
   });

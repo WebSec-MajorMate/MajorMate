@@ -7,6 +7,7 @@ import type { ChatConversation, ChatMessage, ChatRoom } from "@/lib/chat-types";
 import Message from "@/models/Message";
 import MessageRoom from "@/models/MessageRoom";
 import User from "@/models/User";
+import { limitChatRequest } from "@/lib/chat-limits";
 
 export class ChatError extends Error {
   constructor(public status: number, message: string) { super(message); }
@@ -73,6 +74,7 @@ export async function chatSend(userId: string, input: unknown): Promise<ChatMess
   const parsed = chatSendSchema.safeParse(input);
   if (!parsed.success) throw new ChatError(400, "1~2000자의 메시지를 입력해 주세요.");
   const { roomId, content, clientMessageId } = parsed.data;
+  await limitChatRequest(userId, "send");
   await connectToDatabase();
   await prepareMessageOrder(userId, roomId);
   const room = await MessageRoom.findOne({ _id: roomId, participants: userId }).lean();
@@ -105,6 +107,7 @@ export async function chatRead(userId: string, input: unknown) {
   const parsed = chatReadSchema.safeParse(input);
   if (!parsed.success) throw new ChatError(400, "잘못된 읽음 요청입니다.");
   const { roomId, through } = parsed.data;
+  await limitChatRequest(userId, "read");
   await connectToDatabase();
   if (!await MessageRoom.exists({ _id: roomId, participants: userId })) throw new ChatError(404, "대화방을 찾을 수 없습니다.");
   await prepareMessageOrder(userId, roomId);
