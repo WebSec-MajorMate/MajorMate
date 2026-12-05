@@ -60,7 +60,8 @@ export async function searchStudies(filters: StudySearchFilters) {
   await connectToDatabase();
   const query: Record<string, unknown> = {};
   if (filters.status === "RECRUITING") query.status = "RECRUITING";
-  if (filters.category) query.category = filters.category;
+  // 카테고리 필드가 없던 기존 모집글은 화면에서 기본 카테고리로 표시되므로, 같은 기준으로 검색되게 필드가 없거나 null인 문서도 포함한다.
+  if (filters.category) query.category = filters.category === DEFAULT_STUDY_CATEGORY ? { $in: [DEFAULT_STUDY_CATEGORY, null] } : filters.category;
   if (filters.meetingType) query.meetingType = filters.meetingType;
   if (filters.q) {
     const pattern = escapeRegExp(filters.q);

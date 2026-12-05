@@ -19,6 +19,9 @@ const StudySchema = new Schema(
     maxMembers: { type: Number, required: true, min: 2, max: 20 },
     currentMembers: { type: Number, required: true, default: 1, min: 1 },
     status: { type: String, enum: ["RECRUITING", "CLOSED"], required: true, default: "RECRUITING", index: true },
+    // 참여 신청처럼 스터디 문서를 직접 바꾸지 않는 작업이 삭제·수정과 같은 문서에 쓰기를 하도록 만드는 잠금용 카운터.
+    // 화면에는 쓰이지 않으며, 값이 없는 기존 문서는 처음 증가할 때 생성된다.
+    revision: { type: Number, default: 0 },
   },
   { timestamps: true, versionKey: false },
 );

@@ -66,15 +66,35 @@ export async function applyToStudyAction(
 
   try {
     await connectToDatabase();
-    const study = await Study.findById(studyId).select("owner status currentMembers maxMembers").lean();
-    if (!study || study.status !== "RECRUITING") return { message: "현재 모집 중인 스터디가 아닙니다." };
-    if (String(study.owner) === userId) return { message: "본인이 만든 스터디에는 신청할 수 없습니다." };
-    if (study.currentMembers >= study.maxMembers) return { message: "모집 인원이 모두 찼습니다." };
+    // 스터디 삭제·수정과 같은 문서를 기준으로 직렬화하기 위해 신청 가능 조건 확인과 신청서 생성을 한 트랜잭션에서 처리한다.
+    const result = await Study.db.transaction(async (session) => {
+      // 조건 확인과 스터디 문서 쓰기를 한 번에 수행한다. 삭제 트랜잭션도 같은 문서에 쓰므로 동시에 실행되면
+      // 한쪽이 쓰기 충돌로 재시도되어, 삭제된 스터디에 신청서가 남지 않는다. (조회만으로는 충돌이 감지되지 않는다.)
+      const joinable = await Study.findOneAndUpdate(
+        { _id: studyId, status: "RECRUITING", owner: { $ne: userId }, $expr: { $lt: ["$currentMembers", "$maxMembers"] } },
+        { $inc: { revision: 1 } },
+        { session, returnDocument: "after" },
+      ).select("_id").lean();
 
-    const existing = await StudyApplication.exists({ study: studyId, applicant: userId });
-    if (existing) return { message: "이미 참여 신청한 스터디입니다." };
+      if (!joinable) {
+        const study = await Study.findById(studyId).select("owner status").session(session).lean();
+        if (!study || study.status !== "RECRUITING") return "closed" as const;
+        if (String(study.owner) === userId) return "owner" as const;
+        return "full" as const;
+      }
 
-    await StudyApplication.create({ study: studyId, applicant: userId, message: parsed.data.message });
+      const existing = await StudyApplication.exists({ study: studyId, applicant: userId }).session(session);
+      if (existing) return "duplicate" as const;
+
+      await StudyApplication.create([{ study: studyId, applicant: userId, message: parsed.data.message }], { session });
+      return "created" as const;
+    });
+
+    if (result === "closed") return { message: "현재 모집 중인 스터디가 아닙니다." };
+    if (result === "owner") return { message: "본인이 만든 스터디에는 신청할 수 없습니다." };
+    if (result === "full") return { message: "모집 인원이 모두 찼습니다." };
+    if (result === "duplicate") return { message: "이미 참여 신청한 스터디입니다." };
+
     revalidatePath(`/studies/${studyId}`);
     revalidatePath("/my");
     return { message: "참여 신청을 보냈습니다. 그룹장의 승인을 기다려 주세요." };
@@ -174,7 +194,7 @@ export async function updateStudyAction(
     const updated = await Study.findOneAndUpdate(
       { _id: studyId, owner: userId, currentMembers: { $lte: parsed.data.maxMembers } },
       { $set: parsed.data },
-      { new: true, runValidators: true },
+      { returnDocument: "after", runValidators: true },
     ).lean();
 
     if (!updated) {
@@ -183,9 +203,13 @@ export async function updateStudyAction(
       return { fieldErrors: { maxMembers: ["현재 참여 인원보다 적게 설정할 수 없습니다."] }, values };
     }
 
-    // 정원이 이미 찬 상태라면 모집 마감 상태를 유지한다.
+    // 수정 결과로 정원이 찼다면 모집을 마감한다. 수정 결과를 확인한 뒤 다른 요청이 정원을 늘리거나 모집을 재개했을 수 있으므로,
+    // 마감 쿼리에도 "모집 중이고 현재 인원이 현재 정원 이상"인 조건을 넣어 최신 상태를 덮어쓰지 않게 한다.
     if (updated.status === "RECRUITING" && updated.currentMembers >= updated.maxMembers) {
-      await Study.updateOne({ _id: studyId, owner: userId }, { $set: { status: "CLOSED" } });
+      await Study.updateOne(
+        { _id: studyId, owner: userId, status: "RECRUITING", $expr: { $gte: ["$currentMembers", "$maxMembers"] } },
+        { $set: { status: "CLOSED" } },
+      );
     }
   } catch (error) {
     console.error("Failed to update study", error);
