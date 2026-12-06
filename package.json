@@ -14,7 +14,9 @@
     "test:community:http": "node --test --test-isolation=none tests/community.http.test.cjs",
     "test:messages": "node --test tests/messages.test.cjs tests/chat.test.cjs",
     "test:messages:integration": "node tests/chat-local.cjs",
-    "test:community:pagination": "node --test --test-isolation=none tests/community.pagination.test.cjs"
+    "test:community:pagination": "node --test --test-isolation=none tests/community.pagination.test.cjs",
+    "test:schedules": "node --test tests/schedules.test.cjs",
+    "test:schedules:integration": "node --test tests/schedules.integration.cjs"
   },
   "dependencies": {
     "bcryptjs": "^3.0.3",
