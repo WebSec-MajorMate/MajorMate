@@ -6,11 +6,10 @@ import { ScheduleForm } from "@/components/calendar/ScheduleForm";
 import { isAuthConfigured } from "@/lib/auth-config";
 import { connection } from "next/server";
 import { redirect } from "next/navigation";
-import { calendarEvents, calendarStudies } from "@/lib/schedules";
+import { calendarEvents, calendarStudies, ScheduleError } from "@/lib/schedules";
 import { calendarRange, isCalendarDay, seoulDay, shiftDay } from "@/lib/calendar-dates";
 import { googleCalendarLink } from "@/lib/calendar-export";
 import { scheduleIdSchema } from "@/lib/schedule-validation";
-import type { CalendarEvent, CalendarStudy } from "@/lib/schedule-types";
 import styles from "./calendar.module.css";
 
 export const instant = false;
@@ -27,12 +26,15 @@ export default async function CalendarPage({ searchParams }: { searchParams: Pro
   const view = query.view === "week" ? "week" : "month";
   const studyId = scheduleIdSchema.safeParse(query.studyId).success ? query.studyId as string : undefined;
   const range = calendarRange(day, view);
-  let studies: CalendarStudy[] = [];
-  let events: CalendarEvent[] = [];
-  let failed = false;
-  try {
-    [studies, events] = await Promise.all([calendarStudies(session.user.id), calendarEvents(session.user.id, new Date(`${range.start}T00:00:00+09:00`), new Date(`${range.end}T00:00:00+09:00`), studyId)]);
-  } catch { failed = true; }
+  const [studyResult, eventResult] = await Promise.allSettled([
+    calendarStudies(session.user.id),
+    calendarEvents(session.user.id, new Date(`${range.start}T00:00:00+09:00`), new Date(`${range.end}T00:00:00+09:00`), studyId),
+  ]);
+  const studies = studyResult.status === "fulfilled" ? studyResult.value : [];
+  const events = eventResult.status === "fulfilled" ? eventResult.value : [];
+  const eventError = eventResult.status === "rejected"
+    ? (eventResult.reason instanceof ScheduleError ? eventResult.reason.message : "일정을 불러오지 못했습니다.")
+    : null;
   const selected = events.find((event) => event.id === query.event);
   function url(next: { day?: string; view?: string; event?: string } = {}) {
     const params = new URLSearchParams({ day: next.day ?? day, view: next.view ?? view });
@@ -45,7 +47,8 @@ export default async function CalendarPage({ searchParams }: { searchParams: Pro
   return <SiteFrame user={session.user}>
     <main className={`page-wrap ${styles.page}`}>
       <header className={styles.intro}><div><span className={styles.eyebrow}>STUDY CALENDAR</span><h1>함께할 시간을<br /><em>한눈에.</em></h1><p>내가 만든 스터디와 참여가 승인된 스터디의 일정을 확인하세요.</p></div><a className="button button--outline" href={`/api/calendar/export?${exportParams}`}>현재 일정 내보내기 (.ics)</a></header>
-      {failed && <p className={styles.error} role="alert">일정을 불러오지 못했습니다. <Link href={url()}>다시 시도</Link></p>}
+      {eventError && <p className={styles.error} role="alert">{eventError} <Link href={url()}>다시 시도</Link></p>}
+      {studyResult.status === "rejected" && <p className={styles.error} role="alert">스터디 목록을 불러오지 못했습니다. <Link href={url()}>다시 시도</Link></p>}
       <div className={styles.layout}>
         <section className={styles.calendar} aria-label="스터디 일정 캘린더">
           <div className={styles.toolbar}><div className={styles.period}><Link href={url({ day: range.previous })} aria-label="이전 기간">←</Link><h2>{view === "month" ? `${day.slice(0, 4)}년 ${Number(day.slice(5, 7))}월` : `${range.start} ~ ${shiftDay(range.end, -1)}`}</h2><Link href={url({ day: range.next })} aria-label="다음 기간">→</Link></div><nav className={styles.switcher}><Link href={url({ day: today })}>오늘</Link><Link aria-current={view === "month" ? "page" : undefined} href={url({ view: "month" })}>월</Link><Link aria-current={view === "week" ? "page" : undefined} href={url({ view: "week" })}>주</Link></nav></div>
@@ -56,10 +59,10 @@ export default async function CalendarPage({ searchParams }: { searchParams: Pro
               return <div key={date} className={`${styles.cell} ${date.slice(0, 7) !== day.slice(0, 7) ? styles.muted : ""}`}><Link className={`${styles.date} ${date === today ? styles.today : ""}`} href={url({ day: date })} aria-label={`${date} 선택`}>{Number(date.slice(8))}</Link>{daily.map((event) => <Link className={styles.event} key={event.id} href={url({ event: event.id })} aria-current={selected?.id === event.id ? "true" : undefined}><small>{clock(event.start)}</small><span>{event.title}</span><small>{event.studyTitle}</small></Link>)}</div>;
             })}
           </div></div>
-          {!failed && events.length === 0 && <p className={styles.empty}>이 기간에 등록된 일정이 없습니다.</p>}
+          {eventResult.status === "fulfilled" && events.length === 0 && <p className={styles.empty}>이 기간에 등록된 일정이 없습니다.</p>}
         </section>
         <aside className={styles.panel}>
-          {selected ? <><span className={styles.eyebrow}>SCHEDULE DETAILS</span><h2>{selected.title}</h2><p className={styles.study}>{selected.studyTitle}</p><dl className={styles.details}><dt>시간</dt><dd>{seoulDay(new Date(selected.start))} {clock(selected.start)}<br />~ {seoulDay(new Date(selected.end))} {clock(selected.end)}</dd><dt>장소</dt><dd>{selected.location || "미정"}</dd></dl><p className={styles.description}>{selected.description || "등록된 설명이 없습니다."}</p><div className={styles.exports}><a href={googleCalendarLink(selected)} target="_blank" rel="noopener noreferrer">Google Calendar에 복사 ↗</a><a href={`/api/calendar/export?${exportParams}&eventId=${selected.id}`}>일정 파일 받기</a></div><p className={styles.hint}>복사한 일정은 자동 동기화되지 않습니다.</p><Link href={url()}>← 일정 선택 해제</Link>{selected.canManage && <section className={styles.editor}><h3>일정 수정</h3><ScheduleForm key={selected.id} studies={studies} event={selected} day={day} /></section>}</> : <><span className={styles.eyebrow}>MAKE TIME TOGETHER</span><h2>새 일정 등록</h2><p className={styles.hint}>그룹장만 일정을 등록·수정·삭제할 수 있습니다. 모든 시간은 한국 시간 기준입니다.</p>{!failed && <ScheduleForm studies={studies} day={day} />}{!studies.length && !failed && <Link href="/studies">참여할 스터디 찾아보기 →</Link>}</>}
+          {selected ? <><span className={styles.eyebrow}>SCHEDULE DETAILS</span><h2>{selected.title}</h2><p className={styles.study}>{selected.studyTitle}</p><dl className={styles.details}><dt>시간</dt><dd>{seoulDay(new Date(selected.start))} {clock(selected.start)}<br />~ {seoulDay(new Date(selected.end))} {clock(selected.end)}</dd><dt>장소</dt><dd>{selected.location || "미정"}</dd></dl><p className={styles.description}>{selected.description || "등록된 설명이 없습니다."}</p><div className={styles.exports}><a href={googleCalendarLink(selected)} target="_blank" rel="noopener noreferrer">Google Calendar에 복사 ↗</a><a href={`/api/calendar/export?${exportParams}&eventId=${selected.id}`}>일정 파일 받기</a></div><p className={styles.hint}>복사한 일정은 자동 동기화되지 않습니다.</p><Link href={url()}>← 일정 선택 해제</Link>{selected.canManage && <section className={styles.editor}><h3>일정 수정</h3><ScheduleForm key={selected.id} studies={studies} event={selected} day={day} /></section>}</> : <><span className={styles.eyebrow}>MAKE TIME TOGETHER</span><h2>새 일정 등록</h2><p className={styles.hint}>그룹장만 일정을 등록·수정·삭제할 수 있습니다. 모든 시간은 한국 시간 기준입니다.</p>{studyResult.status === "fulfilled" && <ScheduleForm studies={studies} day={day} />}{!studies.length && studyResult.status === "fulfilled" && <Link href="/studies">참여할 스터디 찾아보기 →</Link>}</>}
         </aside>
       </div>
     </main>
