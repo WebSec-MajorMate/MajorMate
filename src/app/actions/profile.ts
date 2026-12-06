@@ -48,6 +48,9 @@ export async function updateProfileAction(
     major: formData.get("major"),
     grade: formData.get("grade"),
     bio: formData.get("bio"),
+    githubUrl: formData.get("githubUrl") ?? "",
+    linkedinUrl: formData.get("linkedinUrl") ?? "",
+    websiteUrl: formData.get("websiteUrl") ?? "",
     studyTags: formData.getAll("studyTags"),
     studyStyle: formData.get("studyStyle"),
   });
@@ -87,5 +90,6 @@ export async function updateProfileAction(
   }
 
   revalidatePath("/my");
+  revalidatePath(`/users/${userId}`);
   return { message: "프로필이 저장되었습니다.", status: "success" };
 }

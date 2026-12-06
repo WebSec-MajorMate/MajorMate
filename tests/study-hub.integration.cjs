@@ -15,6 +15,10 @@ const load = require("./schedule-loader.cjs")({
 const hub = load("src/lib/study-hub.ts");
 const studies = load("src/lib/studies.ts");
 const profiles = load("src/lib/profile.ts");
+const profileValidation = load("src/lib/profile-validation.ts");
+const profilePosts = load("src/lib/profile-posts.ts");
+const avatarActions = load("src/app/actions/profile-avatar.ts");
+const avatarRoute = load("src/app/api/users/[userId]/avatar/route.ts");
 const community = load("src/lib/community.ts");
 const actions = load("src/app/actions/study-hub.ts");
 const studyActions = load("src/app/actions/studies.ts");
@@ -246,6 +250,67 @@ test("profile links reveal IDs only for named, visible community content", async
   assert.equal(comments.find((comment) => comment.content === "공개 댓글").authorId, member);
   assert.equal(Object.hasOwn(comments.find((comment) => comment.content === "익명 댓글"), "authorId"), false);
   assert.equal(Object.hasOwn(comments.find((comment) => comment.deleted), "authorId"), false);
+});
+
+test("profile links allow only safe HTTPS destinations and remain private from account fields", async () => {
+  const base = { name: "테스트이름", nickname: "테스트닉네임", major: "컴퓨터공학", grade: 3, bio: "소개", studyTags: [], studyStyle: "ANY" };
+  const good = profileValidation.profileSchema.safeParse({ ...base, githubUrl: "https://github.com/test", linkedinUrl: "https://www.linkedin.com/in/test", websiteUrl: "https://example.org" });
+  assert.equal(good.success, true);
+  for (const bad of ["javascript:alert(1)", "http://github.com/test", "https://github.com.evil.test/test", "https://user:pw@github.com/test"]) {
+    assert.equal(profileValidation.profileSchema.safeParse({ ...base, githubUrl: bad }).success, false);
+  }
+  assert.equal(profileValidation.profileSchema.safeParse({ ...base, linkedinUrl: "https://linkedin.com.evil.test/test" }).success, false);
+  assert.equal(profileValidation.profileSchema.safeParse({ ...base, websiteUrl: { $ne: "" } }).success, false);
+  await profiles.updateMyProfile(owner, good.data);
+  const publicProfile = await profiles.getPublicProfile(owner);
+  assert.equal(publicProfile.githubUrl, "https://github.com/test");
+  assert.equal(publicProfile.linkedinUrl, "https://www.linkedin.com/in/test");
+  assert.equal(Object.hasOwn(publicProfile, "email"), false);
+  assert.equal(Object.hasOwn(publicProfile, "name"), false);
+  await User.updateOne({ _id: owner }, { $set: { websiteUrl: "javascript:alert(1)" } });
+  assert.equal((await profiles.getPublicProfile(owner)).websiteUrl, "");
+});
+
+test("profile photos are validated, update only the session user, and are served to signed-in users", async () => {
+  const png = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+a2ioAAAAASUVORK5CYII=", "base64");
+  const data = new FormData();
+  data.set("image", new Blob([png], { type: "image/png" }), "photo.png");
+  data.set("userId", owner);
+  currentUser = undefined;
+  assert.equal((await avatarActions.changeProfileAvatarAction(data)).ok, false);
+  currentUser = member;
+  assert.equal((await avatarActions.changeProfileAvatarAction(data)).ok, true);
+  assert.ok((await profiles.getPublicProfile(member)).avatarRevision);
+  assert.equal((await profiles.getPublicProfile(owner)).avatarRevision, "");
+  const ctx = { params: Promise.resolve({ userId: member }) };
+  currentUser = undefined;
+  assert.equal((await avatarRoute.GET(new Request("http://localhost/avatar"), ctx)).status, 401);
+  currentUser = owner;
+  const response = await avatarRoute.GET(new Request("http://localhost/avatar"), ctx);
+  assert.equal(response.status, 200);
+  assert.equal(response.headers.get("content-type"), "image/png");
+  assert.equal(response.headers.get("cache-control"), "private, no-store");
+  assert.deepEqual(Buffer.from(await response.arrayBuffer()), png);
+  const spoof = new FormData(); spoof.set("image", new Blob(["<svg>bad</svg>"], { type: "image/png" }), "photo.png");
+  currentUser = member;
+  assert.equal((await avatarActions.changeProfileAvatarAction(spoof)).ok, false);
+  const large = new FormData(); large.set("image", new Blob([new Uint8Array(2 * 1024 * 1024 + 1)], { type: "image/png" }), "photo.png");
+  assert.equal((await avatarActions.changeProfileAvatarAction(large)).ok, false);
+  assert.equal((await avatarActions.removeProfileAvatarAction()).ok, true);
+  assert.equal((await avatarRoute.GET(new Request("http://localhost/avatar"), ctx)).status, 404);
+});
+
+test("my profile posts include only the owner's visible posts, including their anonymous posts", async () => {
+  const rows = await Post.create([
+    { author: owner, authorNickname: "테스트리더", category: "FREE", title: "내 공개 글", content: "테스트용 본문입니다", isAnonymous: false },
+    { author: owner, authorNickname: "테스트리더", category: "FREE", title: "내 익명 글", content: "테스트용 본문입니다", isAnonymous: true },
+    { author: owner, authorNickname: "테스트리더", category: "FREE", title: "내 숨긴 글", content: "테스트용 본문입니다", status: "HIDDEN" },
+    { author: member, authorNickname: "테스트멤버", category: "FREE", title: "다른 회원 글", content: "테스트용 본문입니다" },
+  ]);
+  const result = await profilePosts.getMyProfilePosts(owner);
+  assert.ok(result.posts.some((post) => post.id === String(rows[0]._id)));
+  assert.equal(result.posts.find((post) => post.id === String(rows[1]._id)).isAnonymous, true);
+  assert.ok(!result.posts.some((post) => [String(rows[2]._id), String(rows[3]._id)].includes(post.id)));
 });
 
 test("concurrent membership removal blocks a waiting message and clears access", async () => {
