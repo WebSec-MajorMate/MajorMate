@@ -99,6 +99,7 @@ export default async function StudyDetailPage({ params, searchParams }: StudyDet
         </div> : <div className="empty-state"><b>참여 멤버에게만 공개돼요</b><p>스터디 참여가 승인되면 멤버, 대화, 공지와 일정을 확인할 수 있습니다.</p>{!user && <Link className="button button--outline" href={`/login?callbackUrl=${encodeURIComponent(`/studies/${study.id}?tab=${tab}`)}`}>로그인</Link>}</div>}
       </section>
       <section className="study-action-card">
+        {canEnter && isClosed && <p><Link className="button button--primary" href={`/studies/${study.id}/room`}>스터디 그룹방 입장 →</Link></p>}
         {isOwner ? <>
           <h2>내가 만든 스터디입니다</h2><p>참여 신청을 검토하고 모집글과 구성원을 관리할 수 있어요.</p>
           <div className="tag-row">

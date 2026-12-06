@@ -9,7 +9,7 @@ import { StudyActionState, readStudyFormValues, studyApplicationSchema, studySch
 import Study from "@/models/Study";
 import StudyApplication from "@/models/StudyApplication";
 import StudySchedule from "@/models/StudySchedule";
-import { StudyAttendance, StudyMessage, StudyNotice } from "@/models/StudyHub";
+import { StudyAttendance, StudyChannel, StudyMessage, StudyNotice } from "@/models/StudyHub";
 
 async function requireUserId(callbackUrl: string) {
   const session = await auth();
@@ -233,6 +233,7 @@ export async function deleteStudyAction(studyId: string) {
     await StudyApplication.deleteMany({ study: studyId }, { session });
     await StudySchedule.deleteMany({ study: studyId }, { session });
     await StudyMessage.deleteMany({ study: studyId }, { session });
+    await StudyChannel.deleteMany({ study: studyId }, { session });
     await StudyNotice.deleteMany({ study: studyId }, { session });
     await StudyAttendance.deleteMany({ study: studyId }, { session });
     return true;

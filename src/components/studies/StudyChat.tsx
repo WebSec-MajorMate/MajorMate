@@ -16,7 +16,7 @@ function timeLabel(value: string) {
   return new Intl.DateTimeFormat("ko-KR", { timeZone: "Asia/Seoul", month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" }).format(new Date(value));
 }
 
-export function StudyChat({ studyId, viewerId, initial }: { studyId: string; viewerId: string; initial: HubMessagePage }) {
+export function StudyChat({ studyId, viewerId, initial, channelId, channelName = "스터디 대화" }: { studyId: string; viewerId: string; initial: HubMessagePage; channelId?: string; channelName?: string }) {
   const [messages, setMessages] = useState(initial.messages);
   const [hasOlder, setHasOlder] = useState(initial.hasMore);
   const [content, setContent] = useState("");
@@ -36,7 +36,9 @@ export function StudyChat({ studyId, viewerId, initial }: { studyId: string; vie
   }, []);
 
   const fetchPage = useCallback(async (query: string): Promise<HubMessagePage | null> => {
-    const response = await fetch(`/api/studies/${studyId}/chat${query}`, { cache: "no-store" });
+    const params = new URLSearchParams(query.startsWith("?") ? query.slice(1) : query);
+    if (channelId) params.set("channel", channelId);
+    const response = await fetch(`/api/studies/${studyId}/chat?${params}`, { cache: "no-store" });
     if (response.status === 401 || response.status === 403) {
       blockedRef.current = true;
       setBlocked(true);
@@ -47,7 +49,7 @@ export function StudyChat({ studyId, viewerId, initial }: { studyId: string; vie
     }
     if (!response.ok) throw new Error("대화를 불러오지 못했습니다. 잠시 후 다시 시도해 주세요.");
     return await response.json() as HubMessagePage;
-  }, [studyId]);
+  }, [studyId, channelId]);
 
   const refresh = useCallback(async () => {
     if (blockedRef.current || fetchingRef.current || document.visibilityState === "hidden") return;
@@ -96,7 +98,7 @@ export function StudyChat({ studyId, viewerId, initial }: { studyId: string; vie
     try {
       const data = new FormData();
       data.set("content", content);
-      const result = await sendStudyMessageAction(studyId, data);
+      const result = await sendStudyMessageAction(studyId, data, channelId);
       if (!result.ok) setError(result.message);
       else {
         setContent("");
@@ -108,7 +110,7 @@ export function StudyChat({ studyId, viewerId, initial }: { studyId: string; vie
   }
 
   return <section className={styles.chat} aria-label="스터디 대화방">
-    <div className={styles.sectionHead}><div><h2>스터디 대화</h2><p>승인된 멤버끼리 이야기해요 · 약 8초마다 새 대화 확인</p></div><button type="button" className="button button--ghost" onClick={() => void refresh()} disabled={blocked}>새로고침</button></div>
+    <div className={styles.sectionHead}><div><h2># {channelName}</h2><p>승인된 멤버끼리 이야기해요 · 약 8초마다 새 대화 확인</p></div><button type="button" className="button button--ghost" onClick={() => void refresh()} disabled={blocked}>새로고침</button></div>
     <div className={styles.messages} aria-label="대화 목록">
       {hasOlder && !blocked && <button className={styles.more} type="button" onClick={() => void loadOlder()} disabled={loadingOlder}>{loadingOlder ? "불러오는 중…" : "이전 대화 보기"}</button>}
       {!messages.length && !blocked && <p className={styles.empty}>아직 대화가 없어요. 첫 인사를 나눠 보세요!</p>}

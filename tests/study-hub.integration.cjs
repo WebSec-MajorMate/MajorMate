@@ -25,7 +25,7 @@ const User = load("src/models/User.ts").default;
 const Schedule = load("src/models/StudySchedule.ts").default;
 const Post = load("src/models/Post.ts").default;
 const Comment = load("src/models/Comment.ts").default;
-const { StudyMessage, StudyNotice, StudyAttendance } = load("src/models/StudyHub.ts");
+const { StudyChannel, StudyMessage, StudyNotice, StudyAttendance } = load("src/models/StudyHub.ts");
 const { seoulDay, shiftDay } = load("src/lib/calendar-dates.ts");
 let replica, owner, member, pending, outsider, studyId;
 
@@ -83,6 +83,26 @@ test("messages can be paged both backward and forward without missing items", as
   const after = await hub.getHubMessages(studyId, owner, { direction: "after", id: oldest.messages[0].id });
   assert.equal(after.hasMore, true);
   assert.equal(after.messages[0].id, ids[1]);
+});
+
+test("channels isolate messages and only a closed study's leader can create them", async () => {
+  await assert.rejects(hub.createHubChannel(studyId, owner, "과제"));
+  await Study.updateOne({ _id: studyId }, { $set: { status: "CLOSED" } });
+  await assert.rejects(hub.createHubChannel(studyId, member, "과제"));
+  await assert.rejects(hub.createHubChannel(studyId, pending, "과제"));
+  await assert.rejects(hub.createHubChannel(studyId, owner, { $ne: "" }));
+  const channel = await hub.createHubChannel(studyId, owner, "과제");
+  await assert.rejects(hub.createHubChannel(studyId, owner, "과제"));
+  await hub.sendHubMessage(studyId, member, "채널 메시지", channel);
+  assert.equal((await hub.getHubMessages(studyId, owner, undefined, channel)).messages[0].content, "채널 메시지");
+  assert.equal((await hub.getHubMessages(studyId, member)).messages.some((item) => item.content === "채널 메시지"), false);
+  assert.equal(await hub.getHubMessages(studyId, pending, undefined, channel), null);
+  await assert.rejects(hub.sendHubMessage(studyId, outsider, "권한 없음", channel));
+  await assert.rejects(hub.getHubMessages(studyId, owner, undefined, String(new mongoose.Types.ObjectId())));
+  currentUser = member;
+  assert.equal((await route.GET(request(`?channel=${channel}`), context())).status, 200);
+  currentUser = outsider;
+  assert.equal((await route.GET(request(`?channel=${channel}`), context())).status, 403);
 });
 
 test("only the leader can manage notices, and the study id scopes deletion", async () => {
@@ -200,6 +220,7 @@ test("deleting a study also deletes chat, notices and attendance", async () => {
   await hub.checkHubAttendance(studyId, owner);
   await assert.rejects(studyActions.deleteStudyAction(studyId), /REDIRECT:\/studies/);
   assert.equal(await StudyMessage.countDocuments({ study: studyId }), 0);
+  assert.equal(await StudyChannel.countDocuments({ study: studyId }), 0);
   assert.equal(await StudyNotice.countDocuments({ study: studyId }), 0);
   assert.equal(await StudyAttendance.countDocuments({ study: studyId }), 0);
   assert.equal(await Study.findById(studyId), null);

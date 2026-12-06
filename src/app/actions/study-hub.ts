@@ -2,7 +2,7 @@
 
 import { revalidatePath } from "next/cache";
 import { communityActor } from "@/lib/community-policy";
-import { checkHubAttendance, createHubNotice, deleteHubNotice, HubError, sendHubMessage } from "@/lib/study-hub";
+import { checkHubAttendance, createHubChannel, createHubNotice, deleteHubNotice, HubError, sendHubMessage } from "@/lib/study-hub";
 import { hubIdSchema, type HubActionState } from "@/lib/study-hub-types";
 
 async function runHubAction(studyId: string, kind: string, limit: number, operation: (userId: string) => Promise<string>): Promise<HubActionState> {
@@ -11,6 +11,7 @@ async function runHubAction(studyId: string, kind: string, limit: number, operat
     const actor = await communityActor(kind, limit);
     const message = await operation(actor.id);
     revalidatePath(`/studies/${studyId}`);
+    revalidatePath(`/studies/${studyId}/room`);
     return { ok: true, message };
   } catch (error) {
     if (error instanceof HubError) return { ok: false, message: error.message };
@@ -22,10 +23,17 @@ async function runHubAction(studyId: string, kind: string, limit: number, operat
   }
 }
 
-export async function sendStudyMessageAction(studyId: string, formData: FormData) {
+export async function sendStudyMessageAction(studyId: string, formData: FormData, channelId?: string) {
   return runHubAction(studyId, "study-message", 30, async (userId) => {
-    await sendHubMessage(studyId, userId, formData.get("content"));
+    await sendHubMessage(studyId, userId, formData.get("content"), channelId);
     return "메시지를 보냈습니다.";
+  });
+}
+
+export async function createStudyChannelAction(studyId: string, formData: FormData) {
+  return runHubAction(studyId, "study-channel", 10, async (userId) => {
+    await createHubChannel(studyId, userId, formData.get("name"));
+    return "채널을 만들었습니다.";
   });
 }
 

@@ -2,11 +2,11 @@ import "server-only";
 import { connectToDatabase } from "@/lib/mongodb";
 import { seoulDay, shiftDay } from "@/lib/calendar-dates";
 import { getStudyViewerRole } from "@/lib/studies";
-import { hubContentSchema, hubIdSchema, type HubMessage, type HubMessagePage } from "@/lib/study-hub-types";
+import { channelNameSchema, hubContentSchema, hubIdSchema, type HubMessage, type HubMessagePage } from "@/lib/study-hub-types";
 import Study from "@/models/Study";
 import StudyApplication from "@/models/StudyApplication";
 import StudySchedule from "@/models/StudySchedule";
-import { StudyAttendance, StudyMessage, StudyNotice } from "@/models/StudyHub";
+import { StudyAttendance, StudyChannel, StudyMessage, StudyNotice } from "@/models/StudyHub";
 import User from "@/models/User";
 import type { ClientSession } from "mongoose";
 
@@ -27,7 +27,7 @@ async function withMember<T>(studyId: string, userId: string, ownerOnly: boolean
     if (!study) throw new HubError("존재하지 않는 스터디입니다.");
     const owner = String(study.owner) === userId;
     if (!owner && (ownerOnly || !await StudyApplication.exists({ study: studyId, applicant: userId, status: "APPROVED" }).session(session))) {
-      throw new HubError(ownerOnly ? "그룹장만 공지를 관리할 수 있습니다." : "승인된 스터디 멤버만 이용할 수 있습니다.");
+      throw new HubError(ownerOnly ? "그룹장만 관리할 수 있습니다." : "승인된 스터디 멤버만 이용할 수 있습니다.");
     }
     return work(session);
   });
@@ -39,15 +39,42 @@ async function canRead(studyId: string, userId: string) {
   return role !== "NONE" && Boolean(await User.exists({ _id: userId }));
 }
 
-export async function sendHubMessage(studyId: string, userId: string, value: unknown) {
+export async function sendHubMessage(studyId: string, userId: string, value: unknown, channelId?: string) {
   const parsed = hubContentSchema.safeParse(value);
   if (!parsed.success) throw new HubError("메시지는 1자 이상 1000자 이하로 입력해 주세요.");
   validateIds(studyId, userId);
+  if (channelId !== undefined && !hubIdSchema.safeParse(channelId).success) throw new HubError("채널을 확인할 수 없습니다.");
   await connectToDatabase();
   await StudyMessage.init();
   await withMember(studyId, userId, false, async (session) => {
-    await StudyMessage.create([{ study: studyId, author: userId, content: parsed.data }], { session });
+    if (channelId && !await StudyChannel.exists({ _id: channelId, study: studyId }).session(session)) throw new HubError("채널을 확인할 수 없습니다.");
+    await StudyMessage.create([{ study: studyId, channel: channelId ?? null, author: userId, content: parsed.data }], { session });
   });
+}
+
+export async function getHubChannels(studyId: string, userId: string) {
+  if (!await canRead(studyId, userId)) return null;
+  const channels = await StudyChannel.find({ study: studyId }).sort({ createdAt: 1, _id: 1 }).lean();
+  return channels.map((channel) => ({ id: String(channel._id), name: channel.name }));
+}
+
+export async function createHubChannel(studyId: string, userId: string, value: unknown) {
+  const parsed = channelNameSchema.safeParse(value);
+  if (!parsed.success) throw new HubError("채널 이름은 1~30자의 글자, 숫자, 공백, 밑줄과 하이픈만 사용할 수 있습니다.");
+  validateIds(studyId, userId);
+  await connectToDatabase();
+  await StudyChannel.init();
+  try {
+    return await withMember(studyId, userId, true, async (session) => {
+      if (!await Study.exists({ _id: studyId, status: "CLOSED" }).session(session)) throw new HubError("모집이 마감된 스터디에서 채널을 만들 수 있습니다.");
+      if (await StudyChannel.countDocuments({ study: studyId }).session(session) >= 20) throw new HubError("채널은 최대 20개까지 만들 수 있습니다.");
+      const [channel] = await StudyChannel.create([{ study: studyId, name: parsed.data, creator: userId }], { session });
+      return String(channel._id);
+    });
+  } catch (error) {
+    if (typeof error === "object" && error && "code" in error && error.code === 11000) throw new HubError("이미 같은 이름의 채널이 있습니다.");
+    throw error;
+  }
 }
 
 export async function createHubNotice(studyId: string, userId: string, value: unknown) {
@@ -92,18 +119,20 @@ export async function checkHubAttendance(studyId: string, userId: string) {
 
 type Author = { _id: { toString(): string }; nickname: string } | null;
 
-export async function getHubMessages(studyId: string, userId: string, cursor?: { direction: "before" | "after"; id: string }): Promise<HubMessagePage | null> {
+export async function getHubMessages(studyId: string, userId: string, cursor?: { direction: "before" | "after"; id: string }, channelId?: string): Promise<HubMessagePage | null> {
   if (!await canRead(studyId, userId)) return null;
+  if (channelId !== undefined && (!hubIdSchema.safeParse(channelId).success || !await StudyChannel.exists({ _id: channelId, study: studyId }))) throw new HubError("채널을 확인할 수 없습니다.");
+  const channel = channelId ?? null;
   if (cursor && !hubIdSchema.safeParse(cursor.id).success) throw new HubError("대화 위치를 확인할 수 없습니다.");
   let boundary = {};
   if (cursor) {
-    const anchor = await StudyMessage.findOne({ _id: cursor.id, study: studyId }).select("createdAt").lean();
+    const anchor = await StudyMessage.findOne({ _id: cursor.id, study: studyId, channel }).select("createdAt").lean();
     if (!anchor) throw new HubError("대화 위치를 확인할 수 없습니다.");
     const op = cursor.direction === "before" ? "$lt" : "$gt";
     boundary = { $or: [{ createdAt: { [op]: anchor.createdAt } }, { createdAt: anchor.createdAt, _id: { [op]: anchor._id } }] };
   }
   const ascending = cursor?.direction === "after";
-  const docs = await StudyMessage.find({ study: studyId, ...boundary })
+  const docs = await StudyMessage.find({ study: studyId, channel, ...boundary })
     .sort(ascending ? { createdAt: 1, _id: 1 } : { createdAt: -1, _id: -1 })
     .limit(51).populate("author", "nickname").lean();
   const hasMore = docs.length > 50;
