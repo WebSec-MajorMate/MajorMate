@@ -4,7 +4,7 @@ import { ProfileDashboard } from "@/components/auth/ProfileDashboard";
 import { isAuthConfigured } from "@/lib/auth-config";
 import { listProfileActivities } from "@/lib/profile-activities";
 import { getMyProfile } from "@/lib/profile";
-import { getMyStudySummaries } from "@/lib/studies";
+import { getMyStudyGroups } from "@/lib/studies";
 import { getMyScrapSummaries } from "@/lib/community";
 import { redirect } from "next/navigation";
 import { connection } from "next/server";
@@ -29,7 +29,7 @@ export default async function MyPage() {
 
   const [profile, studies, scraps, activities] = await Promise.all([
     getMyProfile(session.user.id),
-    getMyStudySummaries(session.user.id),
+    getMyStudyGroups(session.user.id),
     getMyScrapSummaries(session.user.id),
     listProfileActivities(session.user.id).catch(() => null),
   ]);

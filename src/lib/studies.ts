@@ -5,6 +5,7 @@ import { DEFAULT_STUDY_CATEGORY } from "@/lib/study-constants";
 import { StudySearchFilters } from "@/lib/study-validation";
 import Study from "@/models/Study";
 import StudyApplication from "@/models/StudyApplication";
+import "@/models/User";
 
 type OwnerSnapshot = { _id: { toString(): string }; nickname: string; major: string; grade: number };
 
@@ -124,6 +125,21 @@ export async function getMyStudySummaries(userId: string) {
   return studies.map((study) => toStudySummary(study as unknown as Record<string, unknown>));
 }
 
+export type MyStudyGroup = StudySummary & { membership: "OWNER" | "MEMBER" };
+
+// 신청 대기/거절은 제외하고, 만든 스터디와 승인받은 스터디를 한 번씩 보여준다.
+export async function getMyStudyGroups(userId: string): Promise<MyStudyGroup[]> {
+  if (!isValidObjectId(userId)) return [];
+  await connectToDatabase();
+  const applications = await StudyApplication.find({ applicant: userId, status: "APPROVED" }).select("study").lean();
+  const studies = await Study.find({ $or: [{ owner: userId }, { _id: { $in: applications.map((item) => item.study) } }] })
+    .sort({ createdAt: -1 }).populate("owner", "nickname major grade").lean();
+  return studies.filter((study) => study.owner).map((study) => {
+    const summary = toStudySummary(study as unknown as Record<string, unknown>);
+    return { ...summary, membership: summary.owner.id === userId ? "OWNER" : "MEMBER" };
+  });
+}
+
 export type StudyMember = {
   // 강퇴 처리에 쓰는 신청서 ID는 그룹장에게만 내려준다. (그룹장 항목은 빈 문자열)
   applicationId: string;
@@ -138,8 +154,9 @@ export type StudyMember = {
 export async function getStudyViewerRole(studyId: string, userId: string): Promise<"OWNER" | "MEMBER" | "NONE"> {
   if (!isValidObjectId(studyId) || !isValidObjectId(userId)) return "NONE";
   await connectToDatabase();
-  const owned = await Study.exists({ _id: studyId, owner: userId });
-  if (owned) return "OWNER";
+  const study = await Study.findById(studyId).select("owner").lean();
+  if (!study) return "NONE";
+  if (String(study.owner) === userId) return "OWNER";
   const member = await StudyApplication.exists({ study: studyId, applicant: userId, status: "APPROVED" });
   return member ? "MEMBER" : "NONE";
 }

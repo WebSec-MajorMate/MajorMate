@@ -47,6 +47,20 @@ export async function getMyProfile(userId: string) {
   return user ? toProfileSnapshot(user as unknown as Record<string, unknown>) : null;
 }
 
+// 다른 회원에게는 이름, 이메일 등 계정 정보 없이 공개 프로필 필드만 전달한다.
+export async function getPublicProfile(userId: string) {
+  if (!isValidObjectId(userId)) return null;
+  await connectToDatabase();
+  const user = await User.findById(userId).select("nickname major grade bio mannerScore studyTags studyStyle").lean();
+  if (!user) return null;
+  const score = Number(user.mannerScore);
+  return {
+    id: String(user._id), nickname: user.nickname, major: user.major, grade: user.grade,
+    bio: user.bio ?? "", mannerScore: Number.isFinite(score) ? score : 36.5,
+    studyTags: Array.isArray(user.studyTags) ? user.studyTags : [], studyStyle: user.studyStyle ?? "ANY",
+  };
+}
+
 export async function updateMyProfile(userId: string, profile: ProfileInput) {
   if (!isValidObjectId(userId)) return null;
 

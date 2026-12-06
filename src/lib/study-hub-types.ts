@@ -1,0 +1,14 @@
+import { z } from "zod";
+
+export const hubIdSchema = z.string().regex(/^[a-f\d]{24}$/i);
+export const hubContentSchema = z.string().trim().min(1).max(1000);
+
+export type HubActionState = { ok: boolean; message: string };
+export type HubMessage = {
+  id: string;
+  authorId: string | null;
+  nickname: string;
+  content: string;
+  createdAt: string;
+};
+export type HubMessagePage = { messages: HubMessage[]; hasMore: boolean };

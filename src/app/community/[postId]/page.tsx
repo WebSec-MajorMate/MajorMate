@@ -30,7 +30,7 @@ export default async function CommunityPostPage({ params, searchParams }: Props)
  const pageHref = (value: number) => `/community/${post.id}?comments=${newest ? "newest" : "oldest"}&commentPage=${value}&from=${encodeURIComponent(back)}#comments`;
  const date = (value: Date) => value.toLocaleString("ko-KR", { timeZone: "Asia/Seoul", dateStyle: "medium", timeStyle: "short" });
  const renderComment = (comment: CommentSummary) => <article className={`comment-card ${comment.parentId ? "community-reply" : ""} ${post.acceptedCommentId === comment.id ? "community-accepted" : ""}`} id={`comment-${comment.id}`} key={comment.id}>
-  <div className="comment-card-head"><div><b>{comment.authorNickname}</b>{post.acceptedCommentId === comment.id ? <span className="community-status solved">✓ 채택된 답변</span> : null}<time dateTime={comment.createdAt.toISOString()}>{date(comment.createdAt)}</time></div>
+  <div className="comment-card-head"><div>{comment.authorId ? <Link href={`/users/${comment.authorId}`}><b>{comment.authorNickname}</b></Link> : <b>{comment.authorNickname}</b>}{post.acceptedCommentId === comment.id ? <span className="community-status solved">✓ 채택된 답변</span> : null}<time dateTime={comment.createdAt.toISOString()}>{date(comment.createdAt)}</time></div>
    {comment.isMine && !comment.deleted ? <div className="comment-actions"><details><summary>수정</summary><CommentForm action={updateCommentAction.bind(null, comment.id)} initialContent={comment.content} isEdit /></details><ConfirmDelete action={deleteCommentAction.bind(null, comment.id)} /></div> : null}
   </div><p>{comment.content}</p>
   {!comment.deleted && user ? <div className="community-comment-controls">
@@ -45,7 +45,7 @@ export default async function CommunityPostPage({ params, searchParams }: Props)
   <Link className="back-link" href={back}>← 커뮤니티 목록</Link>
   <article className="community-detail-card">
    <div className="community-detail-top"><span className="category">{POST_CATEGORY_LABELS[post.category]}</span>{post.category === "QUESTION" ? <span className={post.acceptedCommentId ? "community-status solved" : "community-status waiting"}>{post.acceptedCommentId ? "해결 완료" : "답변 대기"}</span> : null}<time dateTime={post.createdAt.toISOString()}>{date(post.createdAt)}</time></div>
-   <h1>{post.title}</h1><div className="community-detail-byline"><span>{post.isAnonymous ? "익명(글쓴이)" : post.authorNickname}</span><span>조회 {post.viewCount}</span><span>댓글 {post.commentCount}</span>{post.updatedAt.getTime() !== post.createdAt.getTime() ? <span>수정 {date(post.updatedAt)}</span> : null}</div>
+   <h1>{post.title}</h1><div className="community-detail-byline">{post.authorId ? <Link href={`/users/${post.authorId}`}>{post.authorNickname}</Link> : <span>{post.isAnonymous ? "익명(글쓴이)" : post.authorNickname}</span>}<span>조회 {post.viewCount}</span><span>댓글 {post.commentCount}</span>{post.updatedAt.getTime() !== post.createdAt.getTime() ? <span>수정 {date(post.updatedAt)}</span> : null}</div>
    <div className="community-post-content">{post.content}</div>
    <div className="community-attachments">{post.attachmentIds.map((id,index) => <AttachmentImage key={id} id={id} index={index} />)}</div>
    <div className="community-tags">{post.tags.map(tag => <Link href={`/community?tag=${encodeURIComponent(tag)}`} key={tag}>#{tag}</Link>)}</div>

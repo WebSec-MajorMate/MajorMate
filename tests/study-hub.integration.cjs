@@ -1,0 +1,206 @@
+/* eslint-disable @typescript-eslint/no-require-imports -- Isolated localhost MongoDB replica-set integration tests. */
+const { test, before, after } = require("node:test");
+const assert = require("node:assert/strict");
+const path = require("node:path");
+const mongoose = require("mongoose");
+const { MongoMemoryReplSet } = require("mongodb-memory-server");
+
+let currentUser;
+const load = require("./schedule-loader.cjs")({
+  "@/lib/mongodb": { connectToDatabase: async () => mongoose },
+  "@/auth": { auth: async () => currentUser ? { user: { id: currentUser } } : null },
+  "next/cache": { revalidatePath: () => {} },
+  "next/navigation": { redirect: (url) => { throw new Error(`REDIRECT:${url}`); } },
+});
+const hub = load("src/lib/study-hub.ts");
+const studies = load("src/lib/studies.ts");
+const profiles = load("src/lib/profile.ts");
+const community = load("src/lib/community.ts");
+const actions = load("src/app/actions/study-hub.ts");
+const studyActions = load("src/app/actions/studies.ts");
+const route = load("src/app/api/studies/[studyId]/chat/route.ts");
+const Study = load("src/models/Study.ts").default;
+const Application = load("src/models/StudyApplication.ts").default;
+const User = load("src/models/User.ts").default;
+const Schedule = load("src/models/StudySchedule.ts").default;
+const Post = load("src/models/Post.ts").default;
+const Comment = load("src/models/Comment.ts").default;
+const { StudyMessage, StudyNotice, StudyAttendance } = load("src/models/StudyHub.ts");
+const { seoulDay, shiftDay } = load("src/lib/calendar-dates.ts");
+let replica, owner, member, pending, outsider, studyId;
+
+function request(query = "") { return new Request(`http://localhost/api/studies/${studyId}/chat${query}`); }
+function context(id = studyId) { return { params: Promise.resolve({ studyId: id }) }; }
+function form(content) { const data = new FormData(); data.set("content", content); return data; }
+
+before(async () => {
+  replica = await MongoMemoryReplSet.create({ binary: { version: "7.0.24", downloadDir: path.join(__dirname, "../node_modules/.cache/mongodb-binaries") }, replSet: { count: 1, ip: "127.0.0.1", storageEngine: "wiredTiger" } });
+  await mongoose.connect(replica.getUri("study_hub_test"));
+  await Promise.all([User.init(), Study.init(), Application.init(), Schedule.init(), StudyMessage.init(), StudyNotice.init(), StudyAttendance.init()]);
+  const users = await User.create(["owner", "member", "pending", "outsider"].map((name) => ({ name: `${name} name`, nickname: `${name} nickname`, email: `${name}@example.test`, passwordHash: "hidden", major: "컴퓨터", grade: 2, bio: "소개", studyTags: ["꾸준함"] })));
+  [owner, member, pending, outsider] = users.map((user) => String(user._id));
+  const study = await Study.create({ owner, title: "study test", subject: "test", description: "test description", meetingDays: ["월"], meetingTime: "19:00", meetingType: "ONLINE", maxMembers: 5, currentMembers: 2 });
+  studyId = String(study._id);
+  await Application.create([{ study: studyId, applicant: member, message: "member test", status: "APPROVED" }, { study: studyId, applicant: pending, message: "pending test", status: "PENDING" }]);
+});
+
+after(async () => { await mongoose.disconnect(); if (replica) await replica.stop(); });
+
+test("chat endpoints and writes require a valid logged-in approved member", async () => {
+  currentUser = undefined;
+  assert.equal((await route.GET(request(), context())).status, 401);
+  currentUser = pending;
+  assert.equal((await route.GET(request(), context())).status, 403);
+  assert.equal((await actions.sendStudyMessageAction(studyId, form("접근 시도"))).ok, false);
+  assert.equal(await hub.getHubOverview(studyId, pending), null);
+  currentUser = outsider;
+  assert.equal((await actions.checkStudyAttendanceAction(studyId)).ok, false);
+  assert.equal(await StudyMessage.countDocuments({ study: studyId }), 0);
+  currentUser = member;
+  assert.equal((await route.GET(request(), context("invalid"))).status, 400);
+  assert.equal((await route.GET(request("?before=invalid"), context())).status, 400);
+  assert.equal((await actions.sendStudyMessageAction(studyId, form("<script>alert(1)</script>"))).ok, true);
+  assert.equal((await actions.sendStudyMessageAction(studyId, form("x".repeat(1001)))).ok, false);
+  await assert.rejects(hub.sendHubMessage(studyId, member, { $ne: "" }));
+  const response = await route.GET(request(), context());
+  assert.equal(response.status, 200);
+  assert.equal(response.headers.get("cache-control"), "private, no-store");
+  const page = await response.json();
+  assert.equal(page.messages[0].content, "<script>alert(1)</script>");
+  assert.equal(page.messages[0].authorId, member);
+});
+
+test("messages can be paged both backward and forward without missing items", async () => {
+  await StudyMessage.insertMany(Array.from({ length: 105 }, (_, index) => ({ study: studyId, author: owner, content: `message ${index}`, createdAt: new Date(1700000000000 + index * 1000) })));
+  const newest = await hub.getHubMessages(studyId, owner);
+  assert.equal(newest.messages.length, 50);
+  assert.equal(newest.hasMore, true);
+  const older = await hub.getHubMessages(studyId, owner, { direction: "before", id: newest.messages[0].id });
+  const oldest = await hub.getHubMessages(studyId, owner, { direction: "before", id: older.messages[0].id });
+  assert.equal(oldest.hasMore, false);
+  const ids = [...oldest.messages, ...older.messages, ...newest.messages].map((message) => message.id);
+  assert.equal(new Set(ids).size, 106);
+  const after = await hub.getHubMessages(studyId, owner, { direction: "after", id: oldest.messages[0].id });
+  assert.equal(after.hasMore, true);
+  assert.equal(after.messages[0].id, ids[1]);
+});
+
+test("only the leader can manage notices, and the study id scopes deletion", async () => {
+  currentUser = member;
+  assert.equal((await actions.createStudyNoticeAction(studyId, form("멤버 공지"))).ok, false);
+  currentUser = owner;
+  assert.equal((await actions.createStudyNoticeAction(studyId, form("내일 만나요"))).ok, true);
+  const notice = await StudyNotice.findOne({ study: studyId });
+  const other = await Study.create({ owner, title: "other test", subject: "test", description: "test description", meetingDays: ["화"], meetingTime: "20:00", meetingType: "ONLINE", maxMembers: 3 });
+  assert.equal((await actions.deleteStudyNoticeAction(String(other._id), String(notice._id))).ok, false);
+  currentUser = member;
+  assert.equal((await actions.deleteStudyNoticeAction(studyId, String(notice._id))).ok, false);
+  assert.ok(await StudyNotice.exists({ _id: notice._id }));
+  currentUser = owner;
+  assert.equal((await actions.deleteStudyNoticeAction(studyId, String(notice._id))).ok, true);
+  await StudyNotice.insertMany(Array.from({ length: 53 }, (_, index) => ({ study: studyId, author: owner, content: `notice ${index}`, createdAt: new Date(1700000000000 + index * 1000) })));
+  const first = await hub.getHubOverview(studyId, member);
+  assert.equal(first.notices.length, 50);
+  assert.ok(first.nextNoticeBefore);
+  const next = await hub.getHubOverview(studyId, member, first.nextNoticeBefore);
+  assert.equal(next.notices.length, 3);
+  assert.equal(next.nextNoticeBefore, null);
+  assert.equal(new Set([...first.notices, ...next.notices].map((item) => item.id)).size, 53);
+});
+
+test("attendance is once daily, continues yesterday and resets after a missed day", async () => {
+  const today = seoulDay();
+  const results = await Promise.all(Array.from({ length: 3 }, () => hub.checkHubAttendance(studyId, member)));
+  assert.equal(results.filter((result) => !result.alreadyChecked).length, 1);
+  assert.equal(await StudyAttendance.countDocuments({ study: studyId, user: member }), 1);
+  await StudyAttendance.updateOne({ study: studyId, user: member }, { $set: { lastDay: shiftDay(today, -1), streak: 4 } });
+  assert.equal((await hub.checkHubAttendance(studyId, member)).streak, 5);
+  assert.equal((await hub.checkHubAttendance(studyId, member)).streak, 5);
+  await StudyAttendance.updateOne({ study: studyId, user: member }, { $set: { lastDay: shiftDay(today, -2), streak: 8 } });
+  const overview = await hub.getHubOverview(studyId, owner);
+  assert.equal(overview.attendance.find((record) => record.userId === member).streak, 0);
+  assert.equal((await hub.checkHubAttendance(studyId, member)).streak, 1);
+  await assert.rejects(hub.checkHubAttendance(studyId, pending));
+});
+
+test("members see upcoming study schedules and excluded users do not", async () => {
+  await Schedule.create([
+    { study: studyId, creator: owner, title: "다가오는 모임", startDate: new Date(Date.now() + 3600000), endDate: new Date(Date.now() + 7200000), location: "온라인" },
+    { study: studyId, creator: owner, title: "지난 모임", startDate: new Date(Date.now() - 7200000), endDate: new Date(Date.now() - 3600000) },
+  ]);
+  const overview = await hub.getHubOverview(studyId, member);
+  assert.equal(overview.schedules.length, 1);
+  assert.equal(overview.schedules[0].title, "다가오는 모임");
+  assert.equal(overview.schedules[0].location, "온라인");
+  assert.equal(await hub.getHubOverview(studyId, pending), null);
+});
+
+test("my groups include owner and approved membership only; public profiles exclude account secrets", async () => {
+  const ownerGroups = await studies.getMyStudyGroups(owner);
+  const memberGroups = await studies.getMyStudyGroups(member);
+  assert.equal(ownerGroups.find((study) => study.id === studyId).membership, "OWNER");
+  assert.equal(memberGroups.find((study) => study.id === studyId).membership, "MEMBER");
+  assert.equal((await studies.getMyStudyGroups(pending)).length, 0);
+  const profile = await profiles.getPublicProfile(member);
+  assert.equal(profile.nickname, "member nickname");
+  assert.ok(!Object.hasOwn(profile, "email"));
+  assert.ok(!Object.hasOwn(profile, "name"));
+  assert.ok(!Object.hasOwn(profile, "passwordHash"));
+  assert.equal(await profiles.getPublicProfile("invalid"), null);
+});
+
+test("profile links reveal IDs only for named, visible community content", async () => {
+  currentUser = outsider;
+  const named = await Post.create({ author: owner, authorNickname: "테스트리더", category: "FREE", title: "공개 글", content: "공개 본문입니다", isAnonymous: false });
+  const anonymous = await Post.create({ author: member, authorNickname: "테스트멤버", category: "FREE", title: "익명 글", content: "익명 본문입니다", isAnonymous: true });
+  assert.equal((await community.getPostById(String(named._id), false)).authorId, owner);
+  assert.equal(Object.hasOwn(await community.getPostById(String(anonymous._id), false), "authorId"), false);
+  await Comment.create([
+    { post: named._id, author: member, authorNickname: "테스트멤버", content: "공개 댓글", isAnonymous: false },
+    { post: named._id, author: owner, authorNickname: "테스트리더", content: "익명 댓글", isAnonymous: true },
+    { post: named._id, author: pending, authorNickname: "대기회원", content: "숨김 댓글", status: "HIDDEN" },
+  ]);
+  const comments = await community.getPostComments(String(named._id));
+  assert.equal(comments.find((comment) => comment.content === "공개 댓글").authorId, member);
+  assert.equal(Object.hasOwn(comments.find((comment) => comment.content === "익명 댓글"), "authorId"), false);
+  assert.equal(Object.hasOwn(comments.find((comment) => comment.deleted), "authorId"), false);
+});
+
+test("concurrent membership removal blocks a waiting message and clears access", async () => {
+  const session = await mongoose.startSession();
+  let writing;
+  try {
+    session.startTransaction();
+    await Application.updateOne({ study: studyId, applicant: member }, { $set: { status: "REMOVED" } }, { session });
+    await Study.updateOne({ _id: studyId }, { $inc: { currentMembers: -1 } }, { session });
+    writing = hub.sendHubMessage(studyId, member, "차단되어야 하는 메시지").then(() => false, () => true);
+    await session.commitTransaction();
+    assert.equal(await writing, true);
+    assert.equal(await StudyMessage.countDocuments({ study: studyId, content: "차단되어야 하는 메시지" }), 0);
+    currentUser = member;
+    assert.equal((await route.GET(request(), context())).status, 403);
+  } finally { if (session.inTransaction()) await session.abortTransaction(); await session.endSession(); }
+});
+
+test("member removal clears attendance and excludes the user from their study list", async () => {
+  await Application.updateOne({ study: studyId, applicant: pending }, { $set: { status: "APPROVED" } });
+  await Study.updateOne({ _id: studyId }, { $inc: { currentMembers: 1 } });
+  await hub.checkHubAttendance(studyId, pending);
+  const application = await Application.findOne({ study: studyId, applicant: pending });
+  currentUser = owner;
+  await studyActions.removeStudyMemberAction(studyId, String(application._id));
+  assert.equal(await StudyAttendance.countDocuments({ study: studyId, user: pending }), 0);
+  assert.equal((await studies.getMyStudyGroups(pending)).length, 0);
+  assert.equal(await hub.getHubMessages(studyId, pending), null);
+});
+
+test("deleting a study also deletes chat, notices and attendance", async () => {
+  currentUser = owner;
+  await hub.createHubNotice(studyId, owner, "삭제될 공지");
+  await hub.checkHubAttendance(studyId, owner);
+  await assert.rejects(studyActions.deleteStudyAction(studyId), /REDIRECT:\/studies/);
+  assert.equal(await StudyMessage.countDocuments({ study: studyId }), 0);
+  assert.equal(await StudyNotice.countDocuments({ study: studyId }), 0);
+  assert.equal(await StudyAttendance.countDocuments({ study: studyId }), 0);
+  assert.equal(await Study.findById(studyId), null);
+});
