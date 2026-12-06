@@ -7,6 +7,7 @@ import { SiteFrame } from "@/components/layout/SiteChrome";
 import { StudyCard } from "@/components/studies/StudyCard";
 import { isAuthConfigured } from "@/lib/auth-config";
 import { getMyStudyGroups } from "@/lib/studies";
+import styles from "./studies.module.css";
 
 export const instant = false;
 
@@ -18,8 +19,8 @@ export default async function MyStudiesPage() {
   const studies = await getMyStudyGroups(session.user.id);
   return <SiteFrame user={session.user}><main className="page-wrap">
     <Link className="back-link" href="/my">← 마이페이지</Link>
-    <section className="page-intro"><div><span className="eyebrow">MY STUDIES</span><h1>함께하는 <em>스터디</em></h1><p>그룹장으로 만든 스터디와 멤버로 참여 중인 스터디를 모두 모았어요.</p></div><Link className="button button--primary" href="/studies">스터디 찾기</Link></section>
-    <div className="results-head">참여 중인 스터디 <b>{studies.length}</b>개</div>
-    <section className="study-grid">{studies.length ? studies.map((study) => <div key={study.id}><p className="section-kicker">{study.membership === "OWNER" ? "내가 만든 스터디 · 그룹장" : "참여 중 · 멤버"}</p><StudyCard study={study} /></div>) : <div className="empty-state"><b>참여 중인 스터디가 없어요</b><p>새 스터디를 만들거나 관심 있는 스터디에 참여해 보세요.</p><Link className="button button--primary" href="/studies">스터디 둘러보기</Link></div>}</section>
+    <section className={`page-intro ${styles.intro}`}><div><span className="eyebrow">MY STUDIES</span><h1>함께하는 <em>스터디</em></h1><p>그룹장으로 만든 스터디와 멤버로 참여 중인 스터디를 모두 모았어요.</p></div><Link className="button button--primary" href="/studies">스터디 찾기</Link></section>
+    <div className="results-head"><span>참여 중인 스터디 <b>{studies.length}</b>개</span></div>
+    <section className="study-grid">{studies.length ? studies.map((study) => <StudyCard key={study.id} study={study} membership={study.membership} />) : <div className={`empty-state ${styles.empty}`}><b>참여 중인 스터디가 없어요</b><p>새 스터디를 만들거나 관심 있는 스터디에 참여해 보세요.</p><Link className="button button--primary" href="/studies">스터디 둘러보기</Link></div>}</section>
   </main></SiteFrame>;
 }

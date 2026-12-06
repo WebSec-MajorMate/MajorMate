@@ -5,12 +5,13 @@ function meetingTypeLabel(value: StudySummary["meetingType"]) {
   return value === "ONLINE" ? "온라인" : "오프라인";
 }
 
-export function StudyCard({ study }: { study: StudySummary }) {
+export function StudyCard({ study, membership }: { study: StudySummary; membership?: "OWNER" | "MEMBER" }) {
   const isRecruiting = study.status === "RECRUITING";
   const percent = Math.round((study.currentMembers / study.maxMembers) * 100);
 
   return (
     <Link className="study-card" href={`/studies/${study.id}`}>
+      {membership && <span className="study-membership">{membership === "OWNER" ? "내가 만든 스터디 · 그룹장" : "참여 중 · 멤버"}</span>}
       <div className="study-card-top"><span className="study-subject">{study.category} · {study.subject}</span><span className={`status status--${isRecruiting ? "good" : "closed"}`}>{isRecruiting ? "모집 중" : "모집 마감"}</span></div>
       <h2>{study.title}</h2>
       <p>{study.description}</p>
