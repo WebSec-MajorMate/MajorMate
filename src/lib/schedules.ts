@@ -2,6 +2,7 @@ import "server-only";
 import { connectToDatabase } from "@/lib/mongodb";
 import Study from "@/models/Study";
 import StudyApplication from "@/models/StudyApplication";
+import { enqueueGoogleEvent } from "@/lib/google-calendar-sync";
 import StudySchedule from "@/models/StudySchedule";
 import { scheduleIdSchema, scheduleInputSchema } from "@/lib/schedule-validation";
 import type { CalendarEvent, CalendarStudy } from "@/lib/schedule-types";
@@ -43,9 +44,11 @@ export async function saveSchedule(userId: string, input: unknown, eventId?: str
     if (eventId) {
       const result = await StudySchedule.updateOne({ _id: eventId, study: studyId }, { $set: values }, { session, runValidators: true });
       if (!result.matchedCount) throw new ScheduleError("수정할 일정을 찾을 수 없습니다.");
+      await enqueueGoogleEvent(studyId, eventId, values, session);
       return eventId;
     }
     const [event] = await StudySchedule.create([{ ...values, study: studyId, creator: userId }], { session });
+    await enqueueGoogleEvent(studyId, String(event._id), event, session);
     return String(event._id);
   });
 }
@@ -53,11 +56,13 @@ export async function saveSchedule(userId: string, input: unknown, eventId?: str
 export async function deleteSchedule(userId: string, eventId: string) {
   if (!scheduleIdSchema.safeParse(eventId).success) throw new ScheduleError("일정을 확인해 주세요.");
   await connectToDatabase();
-  await StudySchedule.db.transaction(async (session) => {
+  return StudySchedule.db.transaction(async (session) => {
     const event = await StudySchedule.findById(eventId).session(session).select("study").lean();
     if (!event) throw new ScheduleError("일정을 찾을 수 없습니다.");
     const owned = await Study.findOneAndUpdate({ _id: event.study, owner: userId }, { $inc: { scheduleRevision: 1 } }, { session, strict: false }).select("_id").lean();
     if (!owned) throw new ScheduleError("그룹장만 일정을 관리할 수 있습니다.");
+    await enqueueGoogleEvent(String(event.study), eventId, null, session);
     await StudySchedule.deleteOne({ _id: eventId, study: event.study }, { session });
+    return String(event.study);
   });
 }

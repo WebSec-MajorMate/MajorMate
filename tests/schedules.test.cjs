@@ -58,6 +58,7 @@ test("calendar keeps the study filter and displays guidance when events exceed t
     "@/components/auth/AuthSetupNotice": { AuthSetupNotice: noop },
     "@/components/layout/SiteChrome": { SiteFrame: ({ children }) => children },
     "@/components/calendar/ScheduleForm": { ScheduleForm: noop },
+    "@/components/calendar/GoogleCalendarSync": { GoogleCalendarSync: ({ studyId }) => React.createElement("section", { "data-google-study": studyId }, "Google sync") },
     "@/lib/auth-config": { isAuthConfigured: () => true },
     "@/lib/schedules": {
       ScheduleError,
@@ -70,4 +71,7 @@ test("calendar keeps the study filter and displays guidance when events exceed t
   assert.match(html, /<option value="111111111111111111111111">Visible study<\/option>/);
   assert.match(html, /role="alert"[^>]*>일정이 많습니다\. 스터디나 조회 기간을 좁혀 주세요\./);
   assert.doesNotMatch(html, /이 기간에 등록된 일정이 없습니다/);
+  assert.match(html, /그룹장인 스터디 하나를 선택/);
+  const selected = renderToStaticMarkup(await page.default({ searchParams: Promise.resolve({ studyId: valid.studyId }) }));
+  assert.match(selected, /data-google-study="111111111111111111111111"/);
 });

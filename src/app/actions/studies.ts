@@ -6,6 +6,7 @@ import { redirect } from "next/navigation";
 import { isValidObjectId } from "mongoose";
 import { connectToDatabase } from "@/lib/mongodb";
 import { StudyActionState, readStudyFormValues, studyApplicationSchema, studySchema, studyStatusSchema, studyValidationState } from "@/lib/study-validation";
+import { assertGoogleDisconnected, GoogleStudyConnectedError } from "@/lib/google-calendar-sync";
 import Study from "@/models/Study";
 import StudyApplication from "@/models/StudyApplication";
 import StudySchedule from "@/models/StudySchedule";
@@ -226,13 +227,20 @@ export async function deleteStudyAction(studyId: string) {
   const userId = await requireUserId(`/studies/${studyId}`);
 
   await connectToDatabase();
-  const deleted = await Study.db.transaction(async (session) => {
-    const study = await Study.findOneAndDelete({ _id: studyId, owner: userId }, { session }).select("_id").lean();
-    if (!study) return false;
-    await StudyApplication.deleteMany({ study: studyId }, { session });
-    await StudySchedule.deleteMany({ study: studyId }, { session });
-    return true;
-  });
+  let deleted: boolean;
+  try {
+    deleted = await Study.db.transaction(async (session) => {
+      const study = await Study.findOneAndDelete({ _id: studyId, owner: userId }, { session }).select("_id").lean();
+      if (!study) return false;
+      await assertGoogleDisconnected(studyId, session);
+      await StudyApplication.deleteMany({ study: studyId }, { session });
+      await StudySchedule.deleteMany({ study: studyId }, { session });
+      return true;
+    });
+  } catch (error) {
+    if (error instanceof GoogleStudyConnectedError) redirect(`/calendar?studyId=${studyId}&google=disconnect-required`);
+    throw error;
+  }
   if (!deleted) redirect(`/studies/${studyId}`);
   revalidateStudy(studyId);
   redirect("/studies");

@@ -28,7 +28,11 @@ const Study = load("src/models/Study.ts", { "@/lib/study-constants": constants }
 const Application = load("src/models/StudyApplication.ts").default;
 const Schedule = load("src/models/StudySchedule.ts").default;
 const identity = new AsyncLocalStorage();
+const googleSync = require("./schedule-loader.cjs")({
+  "@/lib/mongodb": { connectToDatabase: async () => mongoose },
+})("src/lib/google-calendar-sync.ts");
 const actions = load("src/app/actions/studies.ts", {
+  "@/lib/google-calendar-sync": googleSync,
   "@/auth": { auth: async () => ({ user: { id: identity.getStore() } }) },
   "@/lib/mongodb": { connectToDatabase: async () => mongoose },
   "@/lib/study-validation": validation,
