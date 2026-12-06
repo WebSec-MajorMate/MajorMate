@@ -14,6 +14,16 @@
 .composer { display:flex; align-items:stretch; gap:9px; margin-top:12px; }
 .composer textarea, .noticeForm textarea { min-width:0; width:100%; resize:vertical; padding:11px 12px; border:1px solid #dfe4ef; border-radius:10px; background:#fff; color:#35425a; font-size:13px; }
 .composer button { align-self:stretch; min-width:82px; }
+.attachButton { display:inline-flex; align-items:center; justify-content:center; min-width:95px; padding:10px; border:1px solid #dfe4ef; border-radius:10px; background:#fff; color:#5e6b84; cursor:pointer; font-size:12px; font-weight:800; white-space:nowrap; }
+.attachButton:focus-within { outline:3px solid #b6baff; }
+.disabled { opacity:.55; cursor:not-allowed; }
+.fileHint { margin:7px 0 0; color:#8995a8; font-size:10px; line-height:1.5; }
+.selectedFile { display:flex; align-items:center; justify-content:space-between; gap:10px; margin-top:12px; padding:10px 12px; border-radius:9px; background:#f0f1ff; color:#525f7a; font-size:12px; overflow-wrap:anywhere; }
+.selectedFile button { flex-shrink:0; padding:4px; border:0; background:transparent; color:#626ad0; font-size:11px; font-weight:800; }
+.attachment { display:grid; gap:6px; margin-top:6px; }
+.attachment img { display:block; max-width:min(100%, 320px); max-height:260px; border-radius:10px; object-fit:contain; background:#fff; }
+.fileLink { display:grid; gap:4px; padding:10px 12px; border:1px solid #e1e5f0; border-radius:9px; background:#fff; color:#4e5d78; font-size:12px; font-weight:750; overflow-wrap:anywhere; }
+.fileLink small { color:#8d99ac; font-size:10px; font-weight:600; }
 .empty { margin:auto; color:#8995a8; font-size:13px; text-align:center; }
 .more { align-self:center; border:0; background:none; color:#636bd6; font-size:12px; font-weight:700; }
 .error { color:#b9475d; font-size:12px; }

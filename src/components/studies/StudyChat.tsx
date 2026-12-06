@@ -4,6 +4,7 @@ import Link from "next/link";
 import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
 import { sendStudyMessageAction } from "@/app/actions/study-hub";
 import type { HubMessage, HubMessagePage } from "@/lib/study-hub-types";
+import { MAX_STUDY_ATTACHMENT_BYTES, STUDY_ATTACHMENT_ACCEPT } from "@/lib/study-attachment-constants";
 import styles from "./StudyHub.module.css";
 
 function mergeMessages(previous: HubMessage[], incoming: HubMessage[]) {
@@ -16,10 +17,15 @@ function timeLabel(value: string) {
   return new Intl.DateTimeFormat("ko-KR", { timeZone: "Asia/Seoul", month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" }).format(new Date(value));
 }
 
+function fileSize(bytes: number) {
+  return bytes < 1024 ? `${bytes} B` : `${(bytes / 1024).toFixed(0)} KB`;
+}
+
 export function StudyChat({ studyId, viewerId, initial, channelId, channelName = "스터디 대화" }: { studyId: string; viewerId: string; initial: HubMessagePage; channelId?: string; channelName?: string }) {
   const [messages, setMessages] = useState(initial.messages);
   const [hasOlder, setHasOlder] = useState(initial.hasMore);
   const [content, setContent] = useState("");
+  const [file, setFile] = useState<File | null>(null);
   const [pending, setPending] = useState(false);
   const [loadingOlder, setLoadingOlder] = useState(false);
   const [error, setError] = useState("");
@@ -28,6 +34,7 @@ export function StudyChat({ studyId, viewerId, initial, channelId, channelName =
   const blockedRef = useRef(false);
   const fetchingRef = useRef(false);
   const bottomRef = useRef<HTMLDivElement>(null);
+  const fileRef = useRef<HTMLInputElement>(null);
 
   const addMessages = useCallback((incoming: HubMessage[]) => {
     const merged = mergeMessages(messagesRef.current, incoming);
@@ -92,16 +99,19 @@ export function StudyChat({ studyId, viewerId, initial, channelId, channelName =
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (pending || blocked || !content.trim()) return;
+    if (pending || blocked || (!content.trim() && !file)) return;
     setPending(true);
     setError("");
     try {
       const data = new FormData();
       data.set("content", content);
+      if (file) data.set("file", file);
       const result = await sendStudyMessageAction(studyId, data, channelId);
       if (!result.ok) setError(result.message);
       else {
         setContent("");
+        setFile(null);
+        if (fileRef.current) fileRef.current.value = "";
         await refresh();
         bottomRef.current?.scrollIntoView({ block: "nearest", behavior: "smooth" });
       }
@@ -116,11 +126,23 @@ export function StudyChat({ studyId, viewerId, initial, channelId, channelName =
       {!messages.length && !blocked && <p className={styles.empty}>아직 대화가 없어요. 첫 인사를 나눠 보세요!</p>}
       {messages.map((message) => <article className={`${styles.message} ${message.authorId === viewerId ? styles.mine : ""}`} key={message.id}>
         <div className={styles.messageMeta}>{message.authorId ? <Link href={`/users/${message.authorId}`}>{message.nickname}</Link> : <b>{message.nickname}</b>}<time dateTime={message.createdAt}>{timeLabel(message.createdAt)}</time></div>
-        <p>{message.content}</p>
+        {message.content && <p>{message.content}</p>}
+        {message.attachment && <div className={styles.attachment}>
+          {message.attachment.mime.startsWith("image/") && <a href={`/api/studies/${studyId}/messages/${message.id}/attachment?download=1`} aria-label={`${message.attachment.name} 다운로드`}>
+            {/* Authenticated images must be requested by the browser with its session cookie. */}
+            {/* eslint-disable-next-line @next/next/no-img-element */}
+            <img src={`/api/studies/${studyId}/messages/${message.id}/attachment`} alt={message.attachment.name} loading="lazy" />
+          </a>}
+          <a className={styles.fileLink} href={`/api/studies/${studyId}/messages/${message.id}/attachment?download=1`} download><span>📎 {message.attachment.name}</span><small>{fileSize(message.attachment.size)} · 다운로드</small></a>
+        </div>}
       </article>)}
       <div ref={bottomRef} />
     </div>
     {error && <p className={styles.error} role="alert">{error}</p>}
-    <form className={styles.composer} onSubmit={submit}><label className={styles.srOnly} htmlFor="study-message">메시지</label><textarea id="study-message" value={content} onChange={(event) => setContent(event.target.value)} maxLength={1000} rows={2} placeholder="멤버들에게 메시지를 남겨 보세요." disabled={blocked} required /><button type="submit" className="button button--primary" disabled={pending || blocked || !content.trim()}>{pending ? "전송 중…" : "보내기"}</button></form>
+    <form onSubmit={submit}>
+      {file && <div className={styles.selectedFile}><span>📎 {file.name} · {fileSize(file.size)}</span><button type="button" onClick={() => { setFile(null); if (fileRef.current) fileRef.current.value = ""; }}>첨부 취소</button></div>}
+      <div className={styles.composer}><label className={styles.srOnly} htmlFor="study-message">메시지</label><textarea id="study-message" value={content} onChange={(event) => setContent(event.target.value)} maxLength={1000} rows={2} placeholder="멤버들에게 메시지를 남겨 보세요." disabled={blocked || pending} /><label className={`${styles.attachButton} ${blocked || pending ? styles.disabled : ""}`} htmlFor="study-file">📎 파일 첨부<input className={styles.srOnly} id="study-file" ref={fileRef} type="file" accept={STUDY_ATTACHMENT_ACCEPT} disabled={blocked || pending} onChange={(event) => { const next = event.target.files?.[0] ?? null; if (next && next.size > MAX_STUDY_ATTACHMENT_BYTES) { setFile(null); event.target.value = ""; setError("파일은 2MB 이하여야 합니다."); } else { setFile(next); setError(""); } }} /></label><button type="submit" className="button button--primary" disabled={pending || blocked || (!content.trim() && !file)}>{pending ? "전송 중…" : "보내기"}</button></div>
+      <p className={styles.fileHint}>파일 1개 · 최대 2MB · JPG, PNG, WebP, PDF, TXT, ZIP, DOCX, XLSX, PPTX</p>
+    </form>
   </section>;
 }

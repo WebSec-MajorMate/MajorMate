@@ -9,6 +9,8 @@ import StudySchedule from "@/models/StudySchedule";
 import { StudyAttendance, StudyChannel, StudyMessage, StudyNotice } from "@/models/StudyHub";
 import User from "@/models/User";
 import type { ClientSession } from "mongoose";
+import { validateStudyAttachment } from "@/lib/study-attachments";
+import { z } from "zod";
 
 export class HubError extends Error {}
 
@@ -39,16 +41,20 @@ async function canRead(studyId: string, userId: string) {
   return role !== "NONE" && Boolean(await User.exists({ _id: userId }));
 }
 
-export async function sendHubMessage(studyId: string, userId: string, value: unknown, channelId?: string) {
-  const parsed = hubContentSchema.safeParse(value);
-  if (!parsed.success) throw new HubError("메시지는 1자 이상 1000자 이하로 입력해 주세요.");
+export async function sendHubMessage(studyId: string, userId: string, value: unknown, channelId?: string, file?: unknown) {
+  const parsed = z.string().trim().max(1000).safeParse(value);
+  if (!parsed.success || (!parsed.data && !file)) throw new HubError("메시지 또는 파일을 입력해 주세요. 메시지는 1000자까지 입력할 수 있습니다.");
   validateIds(studyId, userId);
   if (channelId !== undefined && !hubIdSchema.safeParse(channelId).success) throw new HubError("채널을 확인할 수 없습니다.");
   await connectToDatabase();
+  if (!await canRead(studyId, userId)) throw new HubError("승인된 스터디 멤버만 이용할 수 있습니다.");
+  let attachment;
+  try { attachment = file ? await validateStudyAttachment(file) : undefined; }
+  catch (error) { throw new HubError(error instanceof Error ? error.message : "파일을 확인해 주세요."); }
   await StudyMessage.init();
   await withMember(studyId, userId, false, async (session) => {
     if (channelId && !await StudyChannel.exists({ _id: channelId, study: studyId }).session(session)) throw new HubError("채널을 확인할 수 없습니다.");
-    await StudyMessage.create([{ study: studyId, channel: channelId ?? null, author: userId, content: parsed.data }], { session });
+    await StudyMessage.create([{ study: studyId, channel: channelId ?? null, author: userId, content: parsed.data, ...(attachment ? { attachment } : {}) }], { session });
   });
 }
 
@@ -132,7 +138,7 @@ export async function getHubMessages(studyId: string, userId: string, cursor?: {
     boundary = { $or: [{ createdAt: { [op]: anchor.createdAt } }, { createdAt: anchor.createdAt, _id: { [op]: anchor._id } }] };
   }
   const ascending = cursor?.direction === "after";
-  const docs = await StudyMessage.find({ study: studyId, channel, ...boundary })
+  const docs = await StudyMessage.find({ study: studyId, channel, ...boundary }).select("-attachment.data")
     .sort(ascending ? { createdAt: 1, _id: 1 } : { createdAt: -1, _id: -1 })
     .limit(51).populate("author", "nickname").lean();
   const hasMore = docs.length > 50;
@@ -140,9 +146,19 @@ export async function getHubMessages(studyId: string, userId: string, cursor?: {
   if (!ascending) page.reverse();
   const messages: HubMessage[] = page.map((doc) => {
     const author = doc.author as unknown as Author;
-    return { id: String(doc._id), authorId: author ? String(author._id) : null, nickname: author?.nickname ?? "알 수 없는 사용자", content: doc.content, createdAt: new Date(doc.createdAt).toISOString() };
+    const attachment = doc.attachment;
+    return { id: String(doc._id), authorId: author ? String(author._id) : null, nickname: author?.nickname ?? "알 수 없는 사용자", content: doc.content, createdAt: new Date(doc.createdAt).toISOString(), ...(attachment?.name && attachment.mime && attachment.size ? { attachment: { name: attachment.name, mime: attachment.mime, size: attachment.size } } : {}) };
   });
   return { messages, hasMore };
+}
+
+export async function getHubAttachment(studyId: string, userId: string, messageId: string) {
+  if (!hubIdSchema.safeParse(messageId).success || !await canRead(studyId, userId)) return null;
+  // Mongoose document으로 읽어 BSON Binary를 실제 Buffer로 변환한다.
+  const message = await StudyMessage.findOne({ _id: messageId, study: studyId }).select("+attachment.data");
+  const attachment = message?.attachment;
+  if (!attachment?.data || !attachment.name || !attachment.mime || !attachment.size) return null;
+  return { name: attachment.name, mime: attachment.mime, size: attachment.size, data: attachment.data };
 }
 
 export async function getHubOverview(studyId: string, userId: string, noticeBefore?: string) {

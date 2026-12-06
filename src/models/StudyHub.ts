@@ -4,7 +4,13 @@ const StudyMessageSchema = new Schema({
   study: { type: Schema.Types.ObjectId, ref: "Study", required: true },
   channel: { type: Schema.Types.ObjectId, ref: "StudyChannel", default: null },
   author: { type: Schema.Types.ObjectId, ref: "User", required: true },
-  content: { type: String, required: true, trim: true, maxlength: 1000 },
+  content: { type: String, default: "", trim: true, maxlength: 1000 },
+  attachment: {
+    name: { type: String, maxlength: 160 },
+    mime: { type: String },
+    size: { type: Number, max: 2 * 1024 * 1024 },
+    data: { type: Buffer, select: false },
+  },
 }, { timestamps: true, versionKey: false });
 StudyMessageSchema.index({ study: 1, createdAt: -1, _id: -1 });
 StudyMessageSchema.index({ study: 1, channel: 1, createdAt: -1, _id: -1 });

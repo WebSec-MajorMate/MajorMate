@@ -19,6 +19,7 @@ const community = load("src/lib/community.ts");
 const actions = load("src/app/actions/study-hub.ts");
 const studyActions = load("src/app/actions/studies.ts");
 const route = load("src/app/api/studies/[studyId]/chat/route.ts");
+const fileRoute = load("src/app/api/studies/[studyId]/messages/[messageId]/attachment/route.ts");
 const Study = load("src/models/Study.ts").default;
 const Application = load("src/models/StudyApplication.ts").default;
 const User = load("src/models/User.ts").default;
@@ -103,6 +104,67 @@ test("channels isolate messages and only a closed study's leader can create them
   assert.equal((await route.GET(request(`?channel=${channel}`), context())).status, 200);
   currentUser = outsider;
   assert.equal((await route.GET(request(`?channel=${channel}`), context())).status, 403);
+});
+
+test("attachments stay scoped to study members and preserve file-only messages", async () => {
+  const png = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+a2ioAAAAASUVORK5CYII=", "base64");
+  const channel = await StudyChannel.findOne({ study: studyId });
+  const data = form("");
+  data.set("file", new Blob([png], { type: "image/png" }), "이미지.png");
+  currentUser = member;
+  assert.equal((await actions.sendStudyMessageAction(studyId, data, String(channel._id))).ok, true);
+  const stored = await StudyMessage.findOne({ study: studyId, channel: channel._id, "attachment.name": "이미지.png" }).lean();
+  assert.ok(stored);
+  const visible = (await hub.getHubMessages(studyId, owner, undefined, String(channel._id))).messages.find((item) => item.id === String(stored._id));
+  assert.equal(visible.content, "");
+  assert.equal(visible.attachment.name, "이미지.png");
+  assert.equal(JSON.stringify(visible).includes("data"), false);
+  const ctx = { params: Promise.resolve({ studyId, messageId: String(stored._id) }) };
+  const download = (query = "") => new Request(`http://localhost/api/studies/${studyId}/messages/${stored._id}/attachment${query}`);
+  currentUser = undefined;
+  assert.equal((await fileRoute.GET(download(), ctx)).status, 401);
+  currentUser = outsider;
+  assert.equal((await fileRoute.GET(download(), ctx)).status, 404);
+  currentUser = pending;
+  assert.equal((await fileRoute.GET(download(), ctx)).status, 404);
+  currentUser = owner;
+  const response = await fileRoute.GET(download(), ctx);
+  assert.equal(response.status, 200);
+  assert.equal(response.headers.get("content-type"), "image/png");
+  assert.equal(response.headers.get("x-content-type-options"), "nosniff");
+  assert.equal(response.headers.get("cache-control"), "private, no-store");
+  assert.deepEqual(Buffer.from(await response.arrayBuffer()), png);
+  const saved = await fileRoute.GET(download("?download=1"), ctx);
+  assert.match(saved.headers.get("content-disposition"), /^attachment;/);
+  assert.equal(saved.headers.get("content-type"), "application/octet-stream");
+  assert.equal((await fileRoute.GET(download(), { params: Promise.resolve({ studyId: String(new mongoose.Types.ObjectId()), messageId: String(stored._id) }) })).status, 404);
+  await Application.updateOne({ study: studyId, applicant: member }, { $set: { status: "REMOVED" } });
+  currentUser = member;
+  assert.equal((await fileRoute.GET(download(), ctx)).status, 404);
+  await Application.updateOne({ study: studyId, applicant: member }, { $set: { status: "APPROVED" } });
+});
+
+test("attachment validation rejects spoofed, oversized and unsafe files", async () => {
+  currentUser = member;
+  for (const [name, contents, type] of [
+    ["위장.png", "<svg onload=alert(1)>", "image/png"],
+    ["danger.svg", "<svg></svg>", "image/svg+xml"],
+    ["위장.pdf", "not a pdf", "application/pdf"],
+    ["../escape.txt", "hello", "text/plain"],
+    ["too-large.txt", "x".repeat(2 * 1024 * 1024 + 1), "text/plain"],
+  ]) {
+    const data = form("첨부 테스트");
+    data.set("file", new Blob([contents], { type }), name);
+    assert.equal((await actions.sendStudyMessageAction(studyId, data)).ok, false, name);
+  }
+  const data = form("");
+  data.set("file", new Blob(["과제 설명"], { type: "text/plain" }), "과제.txt");
+  assert.equal((await actions.sendStudyMessageAction(studyId, data)).ok, true);
+  const saved = await StudyMessage.findOne({ study: studyId, "attachment.name": "과제.txt" });
+  const ctx = { params: Promise.resolve({ studyId, messageId: String(saved._id) }) };
+  const response = await fileRoute.GET(new Request("http://localhost/test"), ctx);
+  assert.match(response.headers.get("content-disposition"), /^attachment;/);
+  assert.equal(response.headers.get("content-type"), "application/octet-stream");
 });
 
 test("only the leader can manage notices, and the study id scopes deletion", async () => {

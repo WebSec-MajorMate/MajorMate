@@ -10,6 +10,7 @@ export type HubMessage = {
   authorId: string | null;
   nickname: string;
   content: string;
+  attachment?: { name: string; mime: string; size: number };
   createdAt: string;
 };
 export type HubMessagePage = { messages: HubMessage[]; hasMore: boolean };

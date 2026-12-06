@@ -25,7 +25,9 @@ async function runHubAction(studyId: string, kind: string, limit: number, operat
 
 export async function sendStudyMessageAction(studyId: string, formData: FormData, channelId?: string) {
   return runHubAction(studyId, "study-message", 30, async (userId) => {
-    await sendHubMessage(studyId, userId, formData.get("content"), channelId);
+    const file = formData.get("file");
+    if (typeof file === "string") throw new HubError("파일을 확인해 주세요.");
+    await sendHubMessage(studyId, userId, formData.get("content"), channelId, file ?? undefined);
     return "메시지를 보냈습니다.";
   });
 }
