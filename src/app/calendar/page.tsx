@@ -1,3 +1,4 @@
+import { GoogleCalendarSync } from "@/components/calendar/GoogleCalendarSync";
 import Link from "next/link";
 import { auth } from "@/auth";
 import { AuthSetupNotice } from "@/components/auth/AuthSetupNotice";
@@ -47,6 +48,11 @@ export default async function CalendarPage({ searchParams }: { searchParams: Pro
   return <SiteFrame user={session.user}>
     <main className={`page-wrap ${styles.page}`}>
       <header className={styles.intro}><div><span className={styles.eyebrow}>STUDY CALENDAR</span><h1>함께할 시간을<br /><em>한눈에.</em></h1><p>내가 만든 스터디와 참여가 승인된 스터디의 일정을 확인하세요.</p></div><a className="button button--outline" href={`/api/calendar/export?${exportParams}`}>현재 일정 내보내기 (.ics)</a></header>
+      {query.google === "failed" && <p role="alert">Google 연결을 완료하지 못했습니다. 그룹장 권한과 연결 설정을 확인해 주세요.</p>}
+      {query.google === "disconnect-required" && <p role="alert">스터디를 삭제하려면 Google Calendar 연결을 먼저 해제해 주세요. 기존 Google 복사본은 직접 정리해야 합니다.</p>}
+      {query.google === "connected" && <p role="status">Google 연결을 완료했습니다. 전송 대기·실패 건수를 확인해 주세요.</p>}
+      {studyId && studies.some((study) => study.id === studyId && study.canManage) && <GoogleCalendarSync key={studyId} studyId={studyId} />}
+      {!studyId && studies.some((study) => study.canManage) && <p>팀 Google Calendar 연결은 아래 필터에서 그룹장인 스터디 하나를 선택한 뒤 이용하세요.</p>}
       {eventError && <p className={styles.error} role="alert">{eventError} <Link href={url()}>다시 시도</Link></p>}
       {studyResult.status === "rejected" && <p className={styles.error} role="alert">스터디 목록을 불러오지 못했습니다. <Link href={url()}>다시 시도</Link></p>}
       <div className={styles.layout}>

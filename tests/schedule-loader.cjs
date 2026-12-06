@@ -10,7 +10,7 @@ module.exports = function loader(mocks = {}) {
     if (cache.has(filename)) return cache.get(filename).exports;
     const entry = { exports: {} }; cache.set(filename, entry);
     const code = ts.transpileModule(fs.readFileSync(filename, "utf8"), { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022, esModuleInterop: true, jsx: ts.JsxEmit.ReactJSX } }).outputText;
-    vm.runInNewContext(code, { module: entry, exports: entry.exports, FormData, Request, Response, URL, URLSearchParams, Date, Map, Set, Error, Buffer, TextEncoder,
+    vm.runInNewContext(code, { module: entry, exports: entry.exports, FormData, Request, Response, URL, URLSearchParams, Date, Map, Set, Error, Buffer, TextEncoder, process, AbortSignal, fetch: mocks.fetch ?? fetch,
       require: (name) => Object.hasOwn(mocks, name) ? mocks[name] : name === "server-only" ? {} : name.startsWith("@/") ? load(`src/${name.slice(2)}.ts`) : require(name),
     }, { filename });
     return entry.exports;
