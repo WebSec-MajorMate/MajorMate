@@ -54,7 +54,7 @@ export async function chatConversation(userId: string, roomId: string, before?: 
   ]);
   const page = messages.slice(0, 50).reverse();
   const markers = room.readSequences as Map<string, number> | Record<string, number> | undefined;
-  return { nickname: other?.nickname ?? "탈퇴한 사용자", canSend: !!other,
+  return { nickname: other?.nickname ?? "탈퇴한 사용자", ...(other ? { otherUserId: otherId } : {}), canSend: !!other,
     olderCursor: messages.length > 50 ? page[0].sequence! : null,
     readThrough: (markers instanceof Map ? markers.get(otherId) : markers?.[otherId]) ?? null,
     messages: page.map((message) => serialize(message, userId)) };

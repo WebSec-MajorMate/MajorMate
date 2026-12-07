@@ -1,5 +1,17 @@
 @import "tailwindcss";
 
+.study-card { display: block; min-width: 0; overflow-wrap: anywhere; }
+.study-membership { display: inline-block; margin-bottom: 12px; padding: 5px 8px; border-radius: 7px; background: #f0f0ff; color: #6268ce; font-size: 10px; font-weight: 800; }
+
+@media (max-width: 620px) {
+  header.topbar { display: grid; grid-template-columns: auto 1fr auto; grid-template-areas: "brand . profile" "nav nav nav"; height: auto; gap: 0; padding: 0 15px; }
+  .topbar .brand { grid-area: brand; height: 54px; }
+  .topbar .profile-area { grid-area: profile; gap: 4px; }
+  .topbar .profile-link span:first-child { display: inline-grid; }
+  .topbar .nav { grid-area: nav; min-width: 0; width: 100%; height: 40px; gap: 18px; overflow-x: auto; overflow-y: hidden; }
+  .topbar .nav-link { flex: 0 0 auto; white-space: nowrap; }
+}
+
 :root { --ink:#16233e; --muted:#738098; --line:#e7ebf2; --paper:#fff; --mist:#f6f8fc; --violet:#5d62e8; --violet-dark:#4148c9; --mint:#13b99e; --orange:#f5a545; }
 * { box-sizing:border-box; }
 html { min-width:320px; background:var(--mist); }

@@ -16,13 +16,14 @@
     "test:messages:integration": "node tests/chat-local.cjs",
     "test:community:pagination": "node --test --test-isolation=none tests/community.pagination.test.cjs",
     "test:schedules": "node --test tests/schedules.test.cjs",
-    "test:schedules:integration": "node --test tests/schedules.integration.cjs"
+    "test:schedules:integration": "node --test tests/schedules.integration.cjs",
+    "test:study-hub": "node --test tests/study-hub.integration.cjs"
   },
   "dependencies": {
     "bcryptjs": "^3.0.3",
     "fast-xml-parser": "^5.12.1",
     "ical.js": "^2.2.1",
-    "mongoose": "^9.12.0",
+    "mongoose": "^9.12.2",
     "next": "16.4.6",
     "next-auth": "^5.0.0-beta.32",
     "react": "19.3.0",

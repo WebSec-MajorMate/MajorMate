@@ -16,7 +16,7 @@ function load(file, mocks = {}) {
   }).outputText;
   const testModule = { exports: {} };
   vm.runInNewContext(code, {
-    module: testModule, exports: testModule.exports, console,
+    module: testModule, exports: testModule.exports, console, Buffer,
     require: (name) => Object.hasOwn(mocks, name) ? mocks[name] : require(name),
   }, { filename });
   return testModule.exports;
@@ -27,6 +27,7 @@ const validation = load("src/lib/study-validation.ts", { "@/lib/study-constants"
 const Study = load("src/models/Study.ts", { "@/lib/study-constants": constants }).default;
 const Application = load("src/models/StudyApplication.ts").default;
 const Schedule = load("src/models/StudySchedule.ts").default;
+const StudyHub = load("src/models/StudyHub.ts");
 const identity = new AsyncLocalStorage();
 const actions = load("src/app/actions/studies.ts", {
   "@/auth": { auth: async () => ({ user: { id: identity.getStore() } }) },
@@ -35,6 +36,7 @@ const actions = load("src/app/actions/studies.ts", {
   "@/models/Study": Study,
   "@/models/StudyApplication": Application,
   "@/models/StudySchedule": Schedule,
+  "@/models/StudyHub": StudyHub,
   "next/cache": { revalidatePath: () => {} },
   "next/navigation": { redirect: (url) => { throw new Error(`REDIRECT:${url}`); } },
 });
@@ -48,6 +50,7 @@ const studiesLib = load("src/lib/studies.ts", {
   "@/lib/study-validation": validation,
   "@/models/Study": Study,
   "@/models/StudyApplication": Application,
+  "@/models/User": User,
 });
 
 let replica;

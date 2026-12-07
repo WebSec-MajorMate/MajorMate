@@ -136,7 +136,7 @@ export function ActivityForm({ options, edit }: {
         : "첨부 파일은 본인만 받을 수 있습니다. 저장하면 프로필에 ‘증빙 첨부’로 표시됩니다."}</p>
       {state.message && <p role="alert">{state.message}</p>}
       <div className={edit ? "profile-edit-actions" : undefined}>
-        {edit && <Link href="/my#profile-activities" className="profile-edit-cancel">취소</Link>}
+        {edit && <Link href="/my?tab=activities#profile-activities" className="profile-edit-cancel">취소</Link>}
         <button type="submit" className="button button--primary" disabled={pending || (!selectedUrl && Boolean(fileName))}>
           {pending ? "저장 중…" : edit ? "변경사항 저장" : "활동 저장"}
         </button>

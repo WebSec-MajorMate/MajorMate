@@ -56,7 +56,7 @@ export async function addProfileActivity(_: { message: string }, form: FormData)
     return { message: "활동을 저장하지 못했습니다. 잠시 후 다시 시도해 주세요." };
   }
   revalidatePath("/my");
-  redirect("/my#profile-activities");
+  redirect("/my?tab=activities#profile-activities");
 }
 
 export async function removeProfileActivity(id: string) {

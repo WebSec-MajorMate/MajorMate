@@ -9,6 +9,7 @@ import { StudyActionState, readStudyFormValues, studyApplicationSchema, studySch
 import Study from "@/models/Study";
 import StudyApplication from "@/models/StudyApplication";
 import StudySchedule from "@/models/StudySchedule";
+import { StudyAttendance, StudyChannel, StudyMessage, StudyNotice } from "@/models/StudyHub";
 
 async function requireUserId(callbackUrl: string) {
   const session = await auth();
@@ -231,6 +232,10 @@ export async function deleteStudyAction(studyId: string) {
     if (!study) return false;
     await StudyApplication.deleteMany({ study: studyId }, { session });
     await StudySchedule.deleteMany({ study: studyId }, { session });
+    await StudyMessage.deleteMany({ study: studyId }, { session });
+    await StudyChannel.deleteMany({ study: studyId }, { session });
+    await StudyNotice.deleteMany({ study: studyId }, { session });
+    await StudyAttendance.deleteMany({ study: studyId }, { session });
     return true;
   });
   if (!deleted) redirect(`/studies/${studyId}`);
@@ -267,10 +272,11 @@ export async function removeStudyMemberAction(studyId: string, applicationId: st
       { _id: applicationId, study: studyId, status: "APPROVED" },
       { $set: { status: "REMOVED" } },
       { session },
-    ).select("_id").lean();
+    ).select("_id applicant").lean();
     if (!removed) return "unchanged" as const;
     const updated = await Study.updateOne({ _id: studyId, owner: userId, currentMembers: { $gt: 1 } }, { $inc: { currentMembers: -1 } }, { session });
     if (!updated.modifiedCount) throw new Error("Unable to update study member count");
+    await StudyAttendance.deleteOne({ study: studyId, user: removed.applicant }, { session });
     return "updated" as const;
   });
   if (result === "unauthorized") redirect(`/studies/${studyId}`);
@@ -289,6 +295,7 @@ export async function leaveStudyAction(studyId: string) {
     if (!application) return false;
     const updated = await Study.updateOne({ _id: studyId, currentMembers: { $gt: 1 } }, { $inc: { currentMembers: -1 } }, { session });
     if (!updated.modifiedCount) throw new Error("Unable to update study member count");
+    await StudyAttendance.deleteOne({ study: studyId, user: userId }, { session });
     return true;
   });
   if (!left) return;

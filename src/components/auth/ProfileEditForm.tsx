@@ -1,6 +1,7 @@
 "use client";
 
 import { useActionState, useMemo, useState } from "react";
+import { useRouter } from "next/navigation";
 import { updateProfileAction } from "@/app/actions/profile";
 import type { ProfileSnapshot } from "@/lib/profile";
 import type { ProfileActionState } from "@/lib/profile-validation";
@@ -35,10 +36,12 @@ function tagKey(tag: string) {
 
 type ProfileEditFormProps = {
   profile: ProfileSnapshot;
+  initialOpen?: boolean;
 };
 
-export function ProfileEditForm({ profile }: ProfileEditFormProps) {
-  const [isEditing, setIsEditing] = useState(false);
+export function ProfileEditForm({ profile, initialOpen = false }: ProfileEditFormProps) {
+  const router = useRouter();
+  const [isEditing, setIsEditing] = useState(initialOpen);
   const [tags, setTags] = useState(profile.studyTags);
   const [newTag, setNewTag] = useState("");
   const [tagMessage, setTagMessage] = useState("");
@@ -46,11 +49,17 @@ export function ProfileEditForm({ profile }: ProfileEditFormProps) {
     const result = await updateProfileAction(previousState, formData);
     if (result.status === "success") {
       setIsEditing(false);
+      if (initialOpen) router.replace("/my?saved=1#profile-edit", { scroll: false });
     }
     return result;
   }, initialState);
 
   function toggleEditing() {
+    if (isEditing && initialOpen) {
+      setIsEditing(false);
+      router.replace("/my#profile-edit", { scroll: false });
+      return;
+    }
     if (!isEditing) {
       setTags(profile.studyTags);
       setNewTag("");
@@ -112,7 +121,7 @@ export function ProfileEditForm({ profile }: ProfileEditFormProps) {
   }
 
   return (
-    <section className="account-card profile-edit-card">
+    <section id="profile-edit" className="account-card profile-edit-card">
       <div className="profile-edit-header">
         <div>
           <span className="account-label">PROFILE SETTINGS</span>
@@ -164,6 +173,12 @@ export function ProfileEditForm({ profile }: ProfileEditFormProps) {
             {state.fieldErrors?.bio?.[0] ? <small>{state.fieldErrors.bio[0]}</small> : <small className="profile-field-hint">최대 200자</small>}
           </label>
 
+          <div className="profile-edit-grid">
+            <label className="profile-edit-field"><span>GitHub 링크 <em>선택</em></span><input name="githubUrl" type="url" maxLength={300} defaultValue={profile.githubUrl} placeholder="https://github.com/username" />{state.fieldErrors?.githubUrl?.[0] && <small>{state.fieldErrors.githubUrl[0]}</small>}</label>
+            <label className="profile-edit-field"><span>LinkedIn 링크 <em>선택</em></span><input name="linkedinUrl" type="url" maxLength={300} defaultValue={profile.linkedinUrl} placeholder="https://www.linkedin.com/in/username" />{state.fieldErrors?.linkedinUrl?.[0] && <small>{state.fieldErrors.linkedinUrl[0]}</small>}</label>
+            <label className="profile-edit-field"><span>개인 웹사이트 <em>선택</em></span><input name="websiteUrl" type="url" maxLength={300} defaultValue={profile.websiteUrl} placeholder="https://example.com" />{state.fieldErrors?.websiteUrl?.[0] && <small>{state.fieldErrors.websiteUrl[0]}</small>}</label>
+          </div>
+
           <fieldset className="profile-style-field">
             <legend>선호 학습 방식</legend>
             <div className="profile-style-options">
@@ -212,7 +227,7 @@ export function ProfileEditForm({ profile }: ProfileEditFormProps) {
           </fieldset>
 
           <div className="profile-form-actions">
-            <button className="button button--ghost" disabled={isPending} onClick={() => setIsEditing(false)} type="button">취소</button>
+            <button className="button button--ghost" disabled={isPending} onClick={() => { setIsEditing(false); if (initialOpen) router.replace("/my#profile-edit", { scroll: false }); }} type="button">취소</button>
             <button className="button button--primary" disabled={isPending} type="submit">{isPending ? "저장 중…" : "프로필 저장"}</button>
           </div>
         </form>

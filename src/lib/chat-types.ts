@@ -18,6 +18,7 @@ export type ChatRoom = {
 
 export type ChatConversation = {
   nickname: string;
+  otherUserId?: string;
   canSend: boolean;
   olderCursor: number | null;
   readThrough: number | null;

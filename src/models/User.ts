@@ -68,6 +68,12 @@ const UserSchema = new Schema(
       default: "",
       maxlength: 200,
     },
+    githubUrl: { type: String, default: "", maxlength: 300 },
+    linkedinUrl: { type: String, default: "", maxlength: 300 },
+    websiteUrl: { type: String, default: "", maxlength: 300 },
+    avatarData: { type: Buffer, select: false },
+    avatarMime: { type: String, enum: ["image/jpeg", "image/png", "image/webp"] },
+    avatarRevision: { type: String, default: "" },
   },
   {
     timestamps: true,

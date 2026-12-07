@@ -15,13 +15,13 @@ import User from "@/models/User";
 import { BoardFavorite, CommunityNotification, CommunityView, Reaction } from "@/models/CommunitySupport";
 
 export type PostSummary = {
- id: string; isMine: boolean; authorNickname: string; category: PostCategory; title: string; content: string;
+ id: string; isMine: boolean; authorNickname: string; authorId?: string; category: PostCategory; title: string; content: string;
  viewCount: number; commentCount: number; likeCount: number; isLiked: boolean; tags: string[];
  attachmentIds: string[]; isAnonymous: boolean; isPinned: boolean; acceptedCommentId: string | null; createdAt: Date; updatedAt: Date;
 };
 export type PostDetail = PostSummary;
 export type CommentSummary = {
- id: string; isMine: boolean; authorNickname: string; content: string; createdAt: Date;
+ id: string; isMine: boolean; authorNickname: string; authorId?: string; content: string; createdAt: Date;
  parentId: string | null; deleted: boolean; likeCount: number; isLiked: boolean; canAccept: boolean;
 };
 export type ScrapSummary = { id: string; targetType: "POST" | "STUDY"; title: string; description: string; href: string; createdAt: Date };
@@ -29,6 +29,7 @@ export type ScrapSummary = { id: string; targetType: "POST" | "STUDY"; title: st
 function summary(post: Record<string, unknown>, viewer?: string): PostSummary {
  return {
   id: String(post._id), ...publicAuthor(post.author, post.authorNickname, post.isAnonymous, viewer),
+  ...(!post.isAnonymous && post.author ? { authorId: String(post.author) } : {}),
   category: post.category as PostCategory, title: String(post.title), content: String(post.content).slice(0, 220),
   viewCount: Number(post.viewCount ?? 0), commentCount: Number(post.actualComments ?? 0), likeCount: Number(post.actualLikes ?? 0),
   isLiked: !!post.isLiked, tags: (post.tags as string[]) ?? [], isAnonymous: !!post.isAnonymous,
@@ -163,6 +164,7 @@ export async function getPostCommentPage(postId: string, newest = false, options
   const deleted = comment.status === "DELETED" || comment.status === "HIDDEN";
   return {
    id, isMine: author === viewer, authorNickname: deleted ? "" : comment.isAnonymous ? author === String(post.author) ? "익명(글쓴이)" : `익명 ${identities.get(author)}` : comment.authorNickname,
+   ...(!deleted && !comment.isAnonymous && comment.author ? { authorId: author } : {}),
    content: deleted ? "삭제되었거나 숨겨진 댓글입니다." : comment.content, createdAt: comment.createdAt,
    parentId: comment.parentId ? String(comment.parentId) : null, deleted,
    likeCount: deleted ? 0 : (reactionMap.get(id)?.count ?? 0),

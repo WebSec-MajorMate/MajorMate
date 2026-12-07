@@ -270,7 +270,7 @@ export function ChatInbox({ roomId, initial, failed, nickname, userId }: {
       </aside>
       <section className={styles.conversation} aria-label="대화">
         {roomId ? <>
-          <header className={styles.chatHeading}><Link href="/messages" className={styles.back} aria-label="대화 목록으로">←</Link><span className={styles.avatar}>{conversation?.nickname.slice(0, 1) ?? "?"}</span><div><h2>{conversation?.nickname ?? "대화 불러오는 중"}</h2><p>MajorMate에서 나누는 1:1 대화</p></div></header>
+          <header className={styles.chatHeading}><Link href="/messages" className={styles.back} aria-label="대화 목록으로">←</Link><span className={styles.avatar}>{conversation?.nickname.slice(0, 1) ?? "?"}</span><div><h2>{conversation?.otherUserId ? <Link href={`/users/${conversation.otherUserId}`}>{conversation.nickname}</Link> : conversation?.nickname ?? "대화 불러오는 중"}</h2><p>MajorMate에서 나누는 1:1 대화</p></div></header>
           {error && <div className={styles.error} role="alert">{error}<button onClick={() => setRetryConnection((value) => value + 1)}>다시 시도</button></div>}
           <div className={styles.timeline} ref={scroll} tabIndex={0} aria-label="메시지 내역" onScroll={() => {
             if (!scroll.current) return;
