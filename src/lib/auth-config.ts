@@ -3,7 +3,7 @@ export function isAuthConfigured() {
 }
 
 export function safeCallbackUrl(value: string | null | undefined) {
-  if (value?.startsWith("/") && !value.startsWith("//")) {
+  if (value?.startsWith("/") && !value.startsWith("//") && !/[\\\u0000-\u001f\u007f]/.test(value)) {
     return value;
   }
 

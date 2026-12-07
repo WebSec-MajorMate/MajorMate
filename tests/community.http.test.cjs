@@ -30,12 +30,32 @@ test("production HTTP: real Auth.js login, pagination, persisted anonymous post,
    };
   }
   const A=client(), B=client();
+  const home = await A("/");
+  assert.equal(home.headers.get("x-content-type-options"), "nosniff");
+  assert.equal(home.headers.get("x-frame-options"), "DENY");
+  assert.equal(home.headers.get("referrer-policy"), "strict-origin-when-cross-origin");
+  assert.equal((await A("/api/debug/env")).status, 404);
   for(const [request,email] of [[A,"http-a@community.invalid"],[B,"http-b@community.invalid"]]) {
    const csrf = await (await request("/api/auth/csrf")).json();
    const login = await request("/api/auth/callback/credentials",{method:"POST",headers:{"content-type":"application/x-www-form-urlencoded",origin:base},body:new URLSearchParams({csrfToken:csrf.csrfToken,email,password,callbackUrl:base+"/community"})});
    assert.equal(login.status,302); assert.equal(login.headers.get("location").includes("error"),false,"Auth.js error: "+new URL(login.headers.get("location"),base).searchParams.get("error"));
    const session = await (await request("/api/auth/session")).json(); assert.ok(session.user?.id);
   }
+  // A caller can POST arbitrary update data to Auth.js. It must not become session identity.
+  const csrfUpdate = await (await A("/api/auth/csrf")).json();
+  const updatedSession = await (await A("/api/auth/session", { method:"POST", headers:{origin:base,"content-type":"application/json"}, body:JSON.stringify({csrfToken:csrfUpdate.csrfToken, data:{user:{id:"000000000000000000000000",name:"위조 이름",nickname:"위조닉네임",major:"가짜 전공",grade:6}}}) })).json();
+  assert.equal(updatedSession.user.id, String(a._id));
+  assert.equal(updatedSession.user.nickname, "HTTP계정A");
+  assert.equal(updatedSession.user.name, "HTTP 검증A");
+  // Test the actual credentials endpoint, rather than only the form action.
+  const attacker = client();
+  const csrfAttack = await (await attacker("/api/auth/csrf")).json();
+  let limited = false;
+  for (let i=0; i<12; i++) {
+   const attempt = await attacker("/api/auth/callback/credentials",{method:"POST",headers:{"content-type":"application/x-www-form-urlencoded",origin:base},body:new URLSearchParams({csrfToken:csrfAttack.csrfToken,email:"brute@community.invalid",password:"wrong",callbackUrl:base+"/community"})});
+   if (new URL(attempt.headers.get("location"),base).searchParams.get("code") === "rate_limited") limited = true;
+  }
+  assert.equal(limited, true, "direct Auth.js login attempts must be rate limited");
   function formFields(html) {
    const form = [...html.matchAll(/<form\b[^>]*>[\s\S]*?<\/form>/g)].map(m=>m[0]).find(s=>s.includes('name="title"'));
    assert.ok(form,"Post form must be server rendered");

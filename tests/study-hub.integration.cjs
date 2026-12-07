@@ -17,6 +17,8 @@ const studies = load("src/lib/studies.ts");
 const profiles = load("src/lib/profile.ts");
 const profileValidation = load("src/lib/profile-validation.ts");
 const profilePosts = load("src/lib/profile-posts.ts");
+const loginRateLimit = load("src/lib/login-rate-limit.ts");
+const { safeCallbackUrl } = load("src/lib/auth-config.ts");
 const avatarActions = load("src/app/actions/profile-avatar.ts");
 const avatarRoute = load("src/app/api/users/[userId]/avatar/route.ts");
 const community = load("src/lib/community.ts");
@@ -50,6 +52,22 @@ before(async () => {
 });
 
 after(async () => { await mongoose.disconnect(); if (replica) await replica.stop(); });
+
+test("login limits use a shared atomic per-account window and expire by window", async () => {
+  const now = 1800000000000;
+  const results = await Promise.all(Array.from({ length: 12 }, () => loginRateLimit.checkLoginRateLimit("RATE@example.test", now)));
+  assert.ok(results.filter(Boolean).length <= 5);
+  assert.equal(await loginRateLimit.checkLoginRateLimit("rate@example.test", now), false);
+  assert.equal(await loginRateLimit.checkLoginRateLimit("other@example.test", now), true);
+  assert.equal(await loginRateLimit.checkLoginRateLimit("rate@example.test", now + 60000), true);
+});
+
+test("login return paths reject external and browser-normalized redirects", () => {
+  for (const path of ["//evil.invalid", "/\\evil.invalid", "/\tevil.invalid", "https://evil.invalid/"]) {
+    assert.equal(safeCallbackUrl(path), "/my");
+  }
+  assert.equal(safeCallbackUrl("/studies?tab=mine#list"), "/studies?tab=mine#list");
+});
 
 test("chat endpoints and writes require a valid logged-in approved member", async () => {
   currentUser = undefined;

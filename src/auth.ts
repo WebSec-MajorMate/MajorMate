@@ -1,10 +1,15 @@
 import { compare } from "bcryptjs";
-import NextAuth from "next-auth";
+import NextAuth, { CredentialsSignin } from "next-auth";
 import Credentials from "next-auth/providers/credentials";
 import { connectToDatabase } from "@/lib/mongodb";
 import { loginSchema } from "@/lib/auth-validation";
-import { profileSessionSchema } from "@/lib/profile-validation";
+import { getMyProfile } from "@/lib/profile";
+import { checkLoginRateLimit } from "@/lib/login-rate-limit";
 import User from "@/models/User";
+
+class LoginRateLimited extends CredentialsSignin {
+  code = "rate_limited";
+}
 
 export const { handlers, signIn, signOut, auth, unstable_update } = NextAuth({
   trustHost: true,
@@ -46,6 +51,10 @@ export const { handlers, signIn, signOut, auth, unstable_update } = NextAuth({
 
         await connectToDatabase();
 
+        // Credentials may also be submitted directly to the Auth.js endpoint.
+        // Limit attempts here rather than only in the login form action.
+        if (!await checkLoginRateLimit(parsed.data.email)) throw new LoginRateLimited();
+
         const user = await User.findOne({
           email: parsed.data.email.toLowerCase(),
         })
@@ -74,7 +83,7 @@ export const { handlers, signIn, signOut, auth, unstable_update } = NextAuth({
     }),
   ],
   callbacks: {
-    jwt({ token, user, trigger, session }) {
+    async jwt({ token, user, trigger }) {
       if (user) {
         token.id = user.id;
         token.nickname = user.nickname;
@@ -83,15 +92,14 @@ export const { handlers, signIn, signOut, auth, unstable_update } = NextAuth({
       }
 
       if (trigger === "update") {
-        // Session update payloads can be client-controlled in Auth.js, so validate them before changing the JWT.
-        const parsed = profileSessionSchema.safeParse(session?.user);
-
-        if (parsed.success) {
-          token.name = parsed.data.name;
-          token.nickname = parsed.data.nickname;
-          token.major = parsed.data.major;
-          token.grade = parsed.data.grade;
-        }
+        // Auth.js update payloads are client-controlled. Reload the token owner's profile.
+        if (typeof token.id !== "string") return null;
+        const profile = await getMyProfile(token.id);
+        if (!profile) return null;
+        token.name = profile.name;
+        token.nickname = profile.nickname;
+        token.major = profile.major;
+        token.grade = profile.grade;
       }
 
       return token;
