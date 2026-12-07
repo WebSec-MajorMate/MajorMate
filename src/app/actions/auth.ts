@@ -1,7 +1,7 @@
 "use server";
 
 import { hash } from "bcryptjs";
-import { AuthError } from "next-auth";
+import { AuthError, CredentialsSignin } from "next-auth";
 import { redirect } from "next/navigation";
 import { signIn, signOut } from "@/auth";
 import {
@@ -108,6 +108,9 @@ export async function loginAction(
     });
   } catch (error) {
     if (error instanceof AuthError) {
+      if (error instanceof CredentialsSignin && error.code === "rate_limited") {
+        return { message: "로그인 시도가 너무 많습니다. 잠시 후 다시 시도해 주세요." };
+      }
       return { message: "이메일 또는 비밀번호를 확인해 주세요." };
     }
 

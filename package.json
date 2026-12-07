@@ -3,27 +3,42 @@
   "version": "0.1.0",
   "private": true,
   "scripts": {
-    "dev": "next dev",
+    "dev": "next dev --webpack --hostname 0.0.0.0",
     "build": "next build",
     "start": "next start",
-    "lint": "eslint"
+    "lint": "eslint",
+    "typecheck": "tsc --noEmit",
+    "test": "node --test --test-isolation=none tests/community.test.cjs tests/messages.test.cjs tests/chat.test.cjs tests/community.anchor.test.cjs",
+    "test:community:db": "node --test --test-isolation=none tests/community.integration.test.cjs",
+    "seed:community:demo": "node scripts/seed-community-demo.cjs",
+    "test:community:http": "node --test --test-isolation=none tests/community.http.test.cjs",
+    "test:messages": "node --test tests/messages.test.cjs tests/chat.test.cjs",
+    "test:messages:integration": "node tests/chat-local.cjs",
+    "test:community:pagination": "node --test --test-isolation=none tests/community.pagination.test.cjs",
+    "test:schedules": "node --test tests/schedules.test.cjs",
+    "test:schedules:integration": "node --test tests/schedules.integration.cjs",
+    "test:study-hub": "node --test tests/study-hub.integration.cjs"
   },
   "dependencies": {
     "bcryptjs": "^3.0.3",
-    "mongoose": "^9.12.0",
-    "next": "16.4.0",
+    "fast-xml-parser": "^5.12.1",
+    "ical.js": "^2.2.1",
+    "mongoose": "^9.12.2",
+    "next": "16.4.6",
     "next-auth": "^5.0.0-beta.32",
     "react": "19.3.0",
     "react-dom": "19.3.0",
     "zod": "^4.6.7"
   },
   "devDependencies": {
+    "@tailwindcss/postcss": "^4.3.3",
     "@tailwindcss/turbopack": "^4",
     "@types/node": "^20",
     "@types/react": "^19",
     "@types/react-dom": "^19",
     "eslint": "^9",
-    "eslint-config-next": "16.4.0",
+    "eslint-config-next": "16.4.6",
+    "mongodb-memory-server": "^11.4.0",
     "tailwindcss": "^4",
     "typescript": "^5"
   }
